@@ -4445,7 +4445,10 @@ function shooterStep(dt) {
   // (v52) new SOTM, your volleys on the move: one check, will this ball land (sotmLands, with nSig of scatter each side),
   // plus the turret out of its deadzone. Rapid fire 1σ, everything else 2σ; slow fire still one ball in the wheel at a time
   // (only worked out when a ball is at the stopper and could go now; until then the column keeps bringing one up)
-  const sotmGate = !(S.sotm && opts.moveComp && !ipSet && !S.hoodFixed && !robot.ai && movingShot && robot.shooting && sol && (sol.mv || sp0 > 0.05)) ? null : !SO || !spun || robot.turretHold ? false : !staged() || robot.feedCd > 0 ? true
+  // (v56) Space alone (keyboard rapid fire) on the move: only the first ball of a burst waits for this check, then the
+  // rest stream right behind it (4 in 0.22 s) instead of each waiting for its own landing answer. RB still checks every ball
+  const kbRapid = !!robot.kbVolley && (robot.volley === 'fast' || robot.volley === 'dump') && !!robot.burstLog && simTime - robot.burstLog.last < 0.15;
+  const sotmGate = !(S.sotm && opts.moveComp && !kbRapid && !ipSet && !S.hoodFixed && !robot.ai && movingShot && robot.shooting && sol && (sol.mv || sp0 > 0.05)) ? null : !SO || !spun || robot.turretHold ? false : !staged() || robot.feedCd > 0 ? true
     : robot.volley === 'precise' && robot.launching.length ? false : sotmLands(fe, SO, vBall, robot.volley === 'fast' || robot.volley === 'dump' ? S.sotmSigFast : S.sotmSig, yr);
   robot.sotmOk = sotmGate;
   const gate = !spun ? false : sotmGate !== null ? sotmGate : robot.volley === 'precise' ? robot.locked && !robot.turretHold /* (v53) slow fire standing still: on target, then paced by its interval (was precOk: waited for the wheel and lip to settle after every ball) */ : robot.volley === 'dump' || robot.volley === 'fast' ? true : robot.volley === 'rapid' ? robot.atSpeed && !robot.turretHold && robot.locked
@@ -4936,13 +4939,15 @@ function aiDrive(tx, ty, heading, maxFrac = 1) {
   const f = robotFrame(), R = CFG.robot, vFree = R.derived.vFree;
   const [wx, wy] = aiRoute(f.x, f.y, tx, ty), final = wx === tx && wy === ty;
   const dx = wx - f.x, dy = wy - f.y, d = Math.hypot(dx, dy);
-  if (robot.ai) maxFrac *= aiLevel().speed;
-  const dec = robot.ai ? aiLevel().decel : 3.5; // how late it brakes for its stop
-  const v = Math.min(maxFrac * vFree, final ? Math.min(Math.sqrt(2 * dec * d), 4 * d) : vFree);
+  const L = robot.ai ? aiLevel() : {};
+  if (robot.ai) maxFrac *= L.speed;
+  const dec = robot.ai ? L.decel : 3.5; // how late it brakes for its stop
+  const v = Math.min(maxFrac * vFree, final ? Math.min(Math.sqrt(2 * dec * d), (L.kP || 4) * d) : vFree);
   let vx = d > 1e-4 ? dx / d * v : 0, vy = d > 1e-4 ? dy / d * v : 0;
   if (robot.ai) { [vx, vy] = aiAvoid(f, vx, vy); const n = Math.hypot(vx, vy), cap = maxFrac * vFree; if (n > cap) { vx *= cap / n; vy *= cap / n; } }
   const he = heading === null ? 0 : wrap(heading - f.a);
-  robot.cmd = { fx: (f.c * vx + f.s * vy) / vFree, fy: (-f.s * vx + f.c * vy) / vFree, turn: clamp(he * 2.2 - robot.body.getAngularVelocity() * 0.08, -0.8, 0.8) };
+  const tm = L.turnMax || 0.8;
+  robot.cmd = { fx: (f.c * vx + f.s * vy) / vFree, fy: (-f.s * vx + f.c * vy) / vFree, turn: clamp(he * (L.turnK || 2.2) - robot.body.getAngularVelocity() * 0.08, -tm, tm) };
   return { d: Math.hypot(tx - f.x, ty - f.y), he: Math.abs(he) };
 }
 // AI style = how much it likes playing defence (calm never does). Difficulty = how well it drives and shoots, and how
@@ -4953,7 +4958,7 @@ function aiDrive(tx, ty, heading, maxFrac = 1) {
 // one anywhere else).
 const AI_STYLES = {
   calm:       { name: 'Calm', aggr: 0, avoidFoes: true },
-  realistic:  { name: 'Realistic', aggr: 0, avoidFoes: true, holdSpot: true },
+  realistic:  { name: 'Realistic', aggr: 0, avoidFoes: true, holdSpot: true, fast: true },
   balanced:   { name: 'Balanced', aggr: 0.4 },
   aggressive: { name: 'Aggressive', aggr: 1 },
 };
@@ -4963,7 +4968,13 @@ const AI_LEVELS = {
   medium: { name: 'Medium', approach: 0.7, decel: 3.5, near: 5 * IN, speed: 0.8, hesitate: 0.15, moveShots: false, defense: 1,   range: 110 * IN,  think: 0.35, waitEach: false, scan: 0.3 },
   hard:   { name: 'Hard',   approach: 0.95, decel: 6, near: 8 * IN, speed: 1,   hesitate: 0,    moveShots: true,  defense: 1.3, range: 150 * IN, think: 0.2,  waitEach: false, scan: 0.15 },
 };
-const aiLevel = () => AI_LEVELS[opts.aiLevel] || AI_LEVELS.medium;
+// (v57) Realistic on Medium / Hard drives like a fast human driver (the match logs: ~28 in/s average, near top speed
+// most of the way): full speed everywhere, braking as late as the robot can (predictive braking, ~5.5 m/s²), a stiffer
+// final approach and turn, no pause before firing, shots on the move, and its actions overlapped (the flower arm comes down
+// while it lines up and goes up as it drives off, the intake runs on the way to shoot). The level still sets its aim,
+// defence and how often it rethinks. Easy keeps its own slower driving
+const AI_FAST = { speed: 1, approach: 1, decel: 5.5, near: 6 * IN, hesitate: 0, moveShots: true, scan: 0.15, kP: 8, turnK: 3, turnMax: 1, fast: true };
+const aiLevel = () => { const L = AI_LEVELS[opts.aiLevel] || AI_LEVELS.medium; return aiStyle().fast && L !== AI_LEVELS.easy ? { ...L, ...AI_FAST } : L; };
 // game manual: no pinning an opponent for more than 3 s. The AI lets go at 2.5 s and won't go back at you until the
 // robots have been 2 ft apart.
 const PIN_RELEASE = 2.5, PIN_CLEAR = 24 * IN;
@@ -5115,7 +5126,8 @@ function aiThink() {
         if (fp.cost < gc) { set('flower'); B.fl = fp.fl; B.phase = 'approach'; B.backT = 0; return; }
       }
     }
-    if (!B.target) { if (robot.held.length) return set('shoot'); return set('flower'); }
+    if (!B.target) { if (robot.held.length) return set('shoot'); if (aiFlowerPick(f)) return set('flower');
+      robot.cmd = { fx: 0, fy: 0, turn: 0 }; robot.intakeOn = true; return; } // (v57) nothing to get yet: wait here (was: flower, none, collect... every frame)
     if (now - B.tStart > 4) { B.black.set(B.target, now + 10); B.target = null; return; }
     // bumping into a robot on the way for over a second: that ball's in a scrum, find another
     B.bumpT = touchBot ? (B.bumpT || 0) + 1 / 60 : 0;
@@ -5126,7 +5138,8 @@ function aiThink() {
     // aim a few inches past the ball so it drives through it instead of braking on top of it
     const thru = 6 * IN / Math.max(far, 1e-3), r = aiDrive(b.x + (b.x - f.x) * thru, b.y + (b.y - f.y) * thru, hd, far < 20 * IN ? aiLevel().approach / aiLevel().speed : 1); // (aiDrive applies the level speed)
     // facing well off it in the last 20": slow down to turn (never a dead stop: keep rolling)
-    if (far < 20 * IN && r.he > 25 * DEG) { const k = clamp(1 - (r.he - 25 * DEG) / (50 * DEG), 0.15, 1); robot.cmd.fx *= k; robot.cmd.fy *= k; }
+    const hk = aiLevel().fast ? [35, 0.35] : [25, 0.15]; // (fast: it turns onto the ball harder, so it slows less for it)
+    if (far < 20 * IN && r.he > hk[0] * DEG) { const k = clamp(1 - (r.he - hk[0] * DEG) / (50 * DEG), hk[1], 1); robot.cmd.fx *= k; robot.cmd.fy *= k; }
     robot.shooting = false;
     return;
   }
@@ -5156,28 +5169,36 @@ function aiThink() {
     const hd = Math.atan2(-fl.ny, -fl.nx), stand = f.hx + RC.start + RC.length + 5 * IN;
     const ax = fl.nx ? face + fl.nx * stand : fl.cx, ay = fl.ny ? face + fl.ny * stand : fl.cy;
     robot.intakeOn = robot.held.length < IC.capacity; robot.shooting = false;
+    const FL = aiLevel().fast;
     if (B.phase === 'approach') {
-      robot.rampTarget = 0; const r = aiDrive(ax, ay, hd, 0.8);
-      if (r.d < 1.2 * IN && r.he < 2 * DEG && sp < 0.1) B.phase = 'push';
+      const r = aiDrive(ax, ay, hd, FL ? 1 : 0.8);
+      // fast: the arm comes down while it's still lining up (once it's close and nearly facing the flower), and it goes
+      // straight on in without stopping at the line-up point
+      robot.rampTarget = FL && r.d < 30 * IN && r.he < 25 * DEG ? 1 : 0;
+      if (FL ? r.d < 4 * IN && r.he < 5 * DEG && robot.ramp >= 1 : r.d < 1.2 * IN && r.he < 2 * DEG && sp < 0.1) B.phase = 'push';
       // someone else got there first (you, say): leave it to them
       const beaten = others.some(o => o.flowerLink === fl || (o.alliance === alliance && o.ramp > 0 && Math.hypot(o.body.getPosition().x - ax, o.body.getPosition().y - ay) < 20 * IN));
       if (now - B.since > 8 || beaten) { B.fl = null; set('collect'); }
     } else if (B.phase === 'push') {
       robot.rampTarget = 1;
       // creep the lip in as deep as the autos take it (v1 just past the face; v1.5's wedge ~2.65", where it feeds)
-      const lipAt = f.hx + RC.start + RC.length - autoLipIn() - 0.1 * IN;
-      const r = aiDrive(fl.nx ? face + fl.nx * lipAt : fl.cx, fl.ny ? face + fl.ny * lipAt : fl.cy, hd, 0.2);
+      // (fast: aims a little past where the pipe stops the lip, so it presses in until it's stopped rather than easing to
+      // a halt just short of where the flower feeds)
+      const lipAt = f.hx + RC.start + RC.length - (FL ? RC.poke + 0.3 * IN : autoLipIn() + 0.1 * IN);
+      const r = aiDrive(fl.nx ? face + fl.nx * lipAt : fl.cx, fl.ny ? face + fl.ny * lipAt : fl.cy, hd, FL ? 0.35 : 0.2);
       if (robot.ramp < 1) robot.cmd.fx = robot.cmd.fy = 0;
       if (now - B.since > 14) B.phase = 'back';
     } else {
-      robot.rampTarget = 0; aiDrive(ax, ay, hd, 0.5);
-      if (now - B.backT > 0.6 && robot.ramp === 0) { B.fl = null; B.backT = 0; set(robot.held.length ? 'shoot' : 'collect'); }
+      robot.rampTarget = 0; aiDrive(ax, ay, hd, FL ? 1 : 0.5);
+      // fast: off to the next job as soon as the lip is clear of the flower's face (the arm finishes going up on the way)
+      const out = fl.nx ? (f.x - face) * fl.nx : (f.y - face) * fl.ny, clear = out > f.hx + RC.start + RC.length + 1.5 * IN;
+      if (FL ? clear || now - B.backT > 0.6 : now - B.backT > 0.6 && robot.ramp === 0) { B.fl = null; B.backT = 0; set(robot.held.length ? 'shoot' : 'collect'); }
     }
     return;
   }
   // ---- shoot: drive to a spot that sees into the raised cell's window, wait for the turret to lock, fire everything
   if (B.mode === 'shoot') {
-    robot.intakeOn = false; robot.rampTarget = 0;
+    robot.intakeOn = aiLevel().fast && robot.held.length < IC.capacity; robot.rampTarget = 0; // (fast: still picking up on the way)
     if (!robot.held.length) { robot.shooting = false; return set('collect'); }
     const sg = alliance === 'blue' ? 1 : -1, hcx = (h.x0 + h.x1) / 2;
     const map = aiSpotMap(cell.side), spots = map.length ? map : AI_SPOTS.map(([u, v]) => [hcx + sg * u * IN, cell.side * v * IN]);
@@ -5232,7 +5253,9 @@ function aiThink() {
     const steady = B.lockT !== null && now - B.lockT >= L.hesitate;
     // Realistic, with an opponent shoving it about its spot: keeps firing whenever the turret has a clean lock
     const scrum = shove && sp < 0.8; // (from wherever it's been shoved to, within 30" of its spot)
-    robot.shooting = steady && (there && sp < 0.15 || scrum || L.moveShots && opts.moveComp && r.d < 24 * IN && sp < 0.8);
+    // (fast: fires on the way in from further out, 36" (was 24), up to 0.9 m/s: faster than that, or from further, lost more
+    // shots than the time it saved: 100 s AI matches scored 68 at 1.3 m/s, 88 at 0.9, 70 at 0.5, 60 for the old driving)
+    robot.shooting = steady && (there && sp < (L.fast ? 0.4 : 0.15) || scrum || L.moveShots && opts.moveComp && r.d < (L.fast ? 36 : 24) * IN && sp < (L.fast ? 0.9 : 0.8));
     if (there && now - B.arrive > 1.5 && !good) { if (B.here) B.here = null; else B.spot++; B.arrive = null; } // no clean shot from here: next spot
   }
 }
@@ -6253,7 +6276,7 @@ const GH_REPO = (() => {
 //     the stored pollen wait in a line up the transfer (the front one at the stopper); v1.5's wedge goes ~94% into a flower;
 //     the flower arm and wedge are solid against pollen; the hive base is the CAD's (foot bars and leaning legs, no
 //     corner blocks); the turret runs on two Axon MINIs at 6 V, 1:1 (~653°/s) with a 10° deadzone by default
-const RANKED = { len: 120, accuracy: 0.9, version: 55, countdown: 3 }; // 55: shoot-on-the-move retuned for full drive speed: lead 0.9 (was 1.0), velocity filter 15 ms (30), turret feedforward 0.8 (1.0), gyro lead 0.03 s (0.05), flywheel look-ahead 0.2 s (0.4), release gate 1 sigma rapid fire / 1.5 slow fire (1.5 / 2). 54: v1.5 / 490 RPM / 22 lb / 4,500 g·cm² / consistency 8 / odometry 55% / 360° turret defaults; SOTM turret lead from the exact moving solve (capped 40° in rapid fire); corner shots take the flat arc (lip ~18.5°) and try the window a little off centre. 53: slow fire (LB) fires at half rapid fire's rate (a ball every 0.146 s on v1.5) instead of waiting for the wheel to settle after each ball. 52: new shoot-on-the-move (sotmStep: shot re-solved from the predicted release spot every step, lip follows a wheel-speed observer, geometric turret feedforward, release only when a ghost ball lands with 1.5-2 sigma of scatter, burst overspeed). 51: every robot starts with its flywheel stopped (was already spun up) and the first ball of a press waits until it's within 5% of speed; more than 5% off its target the flywheel loop runs the motors flat out, forward to spin up and reversed to brake, so both take longer with more inertia. 50: undershooter lip opens to 19° (flattest arc 27.6° from vertical, was 25.7°); the aim point slides across the cell so the shot crosses the middle of the window from off to the side (corners), the back corners are the far / near one; on the move the flywheel targets the flattest arc that drops in + 2° (was the steepest in the window), maxLead 55°, yawLead 0.05; a moving ball faster than every arc takes the most demanding one (was the slowest); the burst count works again (v49 had it inside a comment: plain ready shots and the autos' follow-up balls didn't count bursts). 49: RB / Shift+Space fast fire streams again, never gated, moving or not (0.85 transfer power, 4 balls in 0.22 s: the feed gap keeps the part of a step it ran over). 48: moving hood table covers the whole window of arcs that drop in (flatter ones too: a drooping wheel walks the hood flatter, less lead), wheel at the most demanding arc's speed, rapid fire waits for an arc that lands each ball, moving shots need a real answer and the turret locked, shooter velocity includes the turn, maxLead 45°, freshTol 0.25. 47: moving shots solved exactly in the field's frame (sideways lead = asin(sideways speed / exit's horizontal speed), drag on the ball's ground speed), turret aims from where the robot is now, flywheel target-rate feedforward (wheelLead 0.4 s), the first ball of a press waits for a shot that lands while moving, steeper arcs absorb a too-fast wheel. 46: shoot-on-the-move fixed: the shot search runs to the end while driving (it used to restart before finishing) and keeps the last real answer meanwhile (was a blocked placeholder ~25% of the time), look-ahead 0.1 s with acceleration, full lead / feedforward, 30 ms velocity filter, turret P 35, IMU latency lead, ready shots wait for an answer solved at about the current velocity, LB precise also waits for the hood. 45: the intake reverses at a third of the speed (belts, the ball it spits out, the push on balls in front). 44: flywheel losses: squeeze hysteresis (~0.5 J a ball, dip 3.8% -> 5.0%), bearing / belt drag, a 0.4 s velocity loop (was an ideal 0.15 s), the lip and ready checks act on a lagged encoder reading, lip servo 100°/s (was 250), burst spread x2; v1.5 LB precise threshold 3.8% (keeps ~0.84 s for 4). RB fast at the default inertia now lands ~2.4 of 4. 43: v1.5 RB fast feeds a ball every 0.073 s at most (4 in ~0.22 s, was 0.14); LB precise waits for 0.65% (was 0.5%: ~10% quicker). 42: v1.5 LB precise waits for the flywheel to recover (within 0.5%) and the turret before each ball (~0.3 s a ball, was 0.05). 41: v1.5 shooter rework: 20:27 belt, steel disc inertia (g·cm²), gecko feed at 0.6 / 0.85 power, lip refit to the team's data (9° + 0.98 x lip: 0° / ~1,710 ticks/s in front, ~15° / ~1,975 at the wall), window entry needs the centre to cross the plane and the whole ball to clear the 1" rib, bounce-outs from lowered cells. 40: lip retuned to the real robot (11.5° + 1.1 x lip: ~0° in front of the hive, ~16° from the wall); the Rhino tread's 3.5 mm squash drives the ball at 32.5 mm. 39: the undershooter's ball leaves 11° forward of vertical at lip 0 (lip ~0.6° from right in front of the hive, as on the real robot); new default build: servo hood, 330° turret with the deadzone at the front. 38: the pack rests at 13.0 V (was 12.9); optional battery drain (never in ranked). 37: the roller only pulls pollen it touches (then hard), 15% faster vectoring, intake pollen kept out of the wall, flowers feed only all the way in within ~20°. 36: start against your right-hand wall facing the raised cell, waiting pollen fight under the roller, flower pollen leave from where they sat. 35: start in front of the hive, slower vectoring, steadier shots, balls ride up through the launcher, high aim points, flowers take an angled wedge, walls hold pollen. 34: shots take the flattest arc that drops in + 2°; 'auto' aim point. 33: foam contacts: robot parts don't bounce, squeezed pollen squash (no pop-ups), short landing search. 32: intake vectoring ~15% slower (vecV 0.55 -> 0.47). 31: corner rams: popped pollen land on the others and settle where they fit, no bullet sub-stepping on the tiles (it teleported wedged pollen up to 15"), a squeezed pollen pops at most once per squeeze, never pushed through the wall. 30: held pollen go in diagonally through a 2-wide funnel (2 at a time), vectoring +15%, right side faster. 29: intake ~35% faster (row of 4 ~0.55 s); held pollen drawn rolling. 28: a row of 4 in ~0.75 s (faster grab + vectoring), best-placed waiting pollen first. 27: roller holds a touched pollen when braking (no more repelled side pollen); full pauses the intake instead of switching it off; held pollen vectored to the middle at vecV under the roller (was an instant slide); Shift toggles the intake. 26: roller grab ~1 s at full speed (driveK 0.1 -> 0.015). 25: driving in no longer erases the edge penalty (drive-in grip scaled by position). 24: slower intake + vectoring, stronger right bias, pickup point under the roller. 23: absent robots' preloads in the loading zone (always 40 pollen); auto garden slam. 22: intake always takes pollen in (faster pull, driving in helps, grip floor at the ends). 21: pollen out of the field is thrown back in. 20: no nectar on a tip. 19: real flower geometry + push-out feed, v1 wedge. 18: manual field layout + end-of-match scoring (park, cell, flowers, garden), nectar. 17: Tier 3 hive (contact-driven torque, two-way coupling, cell solver). 16: Tier 2 (strafe loss, physical shot scatter, rolling, pinch pop-out, roller bumper). 15: intake 40% slower. 14: intake speed is a hard cap (no ramming pollen in). 13: speed-controlled intake, slow edges, right-biased. 12: intake pull-in time doubled. 11: intake pull down another third. 10: intake pull halved again. 9: aim at the raised cell height, slower intake pull. 8: flower feed line / angled entry, 40A grip, turret move tuning. 7: tier-1 constants (hollow pollen, drag/lift, hive 30°, drive drag). 6: physics revamp (contacts, battery, motors, hive damper, airborne pollen hits robots)
+const RANKED = { len: 120, accuracy: 0.9, version: 56, countdown: 3 }; // 56: Space (keyboard rapid fire) on the move: only the first ball waits for the shoot-on-the-move release check, the rest stream right behind it (4 in 0.22 s; RB still checks every ball). 55: shoot-on-the-move retuned for full drive speed: lead 0.9 (was 1.0), velocity filter 15 ms (30), turret feedforward 0.8 (1.0), gyro lead 0.03 s (0.05), flywheel look-ahead 0.2 s (0.4), release gate 1 sigma rapid fire / 1.5 slow fire (1.5 / 2). 54: v1.5 / 490 RPM / 22 lb / 4,500 g·cm² / consistency 8 / odometry 55% / 360° turret defaults; SOTM turret lead from the exact moving solve (capped 40° in rapid fire); corner shots take the flat arc (lip ~18.5°) and try the window a little off centre. 53: slow fire (LB) fires at half rapid fire's rate (a ball every 0.146 s on v1.5) instead of waiting for the wheel to settle after each ball. 52: new shoot-on-the-move (sotmStep: shot re-solved from the predicted release spot every step, lip follows a wheel-speed observer, geometric turret feedforward, release only when a ghost ball lands with 1.5-2 sigma of scatter, burst overspeed). 51: every robot starts with its flywheel stopped (was already spun up) and the first ball of a press waits until it's within 5% of speed; more than 5% off its target the flywheel loop runs the motors flat out, forward to spin up and reversed to brake, so both take longer with more inertia. 50: undershooter lip opens to 19° (flattest arc 27.6° from vertical, was 25.7°); the aim point slides across the cell so the shot crosses the middle of the window from off to the side (corners), the back corners are the far / near one; on the move the flywheel targets the flattest arc that drops in + 2° (was the steepest in the window), maxLead 55°, yawLead 0.05; a moving ball faster than every arc takes the most demanding one (was the slowest); the burst count works again (v49 had it inside a comment: plain ready shots and the autos' follow-up balls didn't count bursts). 49: RB / Shift+Space fast fire streams again, never gated, moving or not (0.85 transfer power, 4 balls in 0.22 s: the feed gap keeps the part of a step it ran over). 48: moving hood table covers the whole window of arcs that drop in (flatter ones too: a drooping wheel walks the hood flatter, less lead), wheel at the most demanding arc's speed, rapid fire waits for an arc that lands each ball, moving shots need a real answer and the turret locked, shooter velocity includes the turn, maxLead 45°, freshTol 0.25. 47: moving shots solved exactly in the field's frame (sideways lead = asin(sideways speed / exit's horizontal speed), drag on the ball's ground speed), turret aims from where the robot is now, flywheel target-rate feedforward (wheelLead 0.4 s), the first ball of a press waits for a shot that lands while moving, steeper arcs absorb a too-fast wheel. 46: shoot-on-the-move fixed: the shot search runs to the end while driving (it used to restart before finishing) and keeps the last real answer meanwhile (was a blocked placeholder ~25% of the time), look-ahead 0.1 s with acceleration, full lead / feedforward, 30 ms velocity filter, turret P 35, IMU latency lead, ready shots wait for an answer solved at about the current velocity, LB precise also waits for the hood. 45: the intake reverses at a third of the speed (belts, the ball it spits out, the push on balls in front). 44: flywheel losses: squeeze hysteresis (~0.5 J a ball, dip 3.8% -> 5.0%), bearing / belt drag, a 0.4 s velocity loop (was an ideal 0.15 s), the lip and ready checks act on a lagged encoder reading, lip servo 100°/s (was 250), burst spread x2; v1.5 LB precise threshold 3.8% (keeps ~0.84 s for 4). RB fast at the default inertia now lands ~2.4 of 4. 43: v1.5 RB fast feeds a ball every 0.073 s at most (4 in ~0.22 s, was 0.14); LB precise waits for 0.65% (was 0.5%: ~10% quicker). 42: v1.5 LB precise waits for the flywheel to recover (within 0.5%) and the turret before each ball (~0.3 s a ball, was 0.05). 41: v1.5 shooter rework: 20:27 belt, steel disc inertia (g·cm²), gecko feed at 0.6 / 0.85 power, lip refit to the team's data (9° + 0.98 x lip: 0° / ~1,710 ticks/s in front, ~15° / ~1,975 at the wall), window entry needs the centre to cross the plane and the whole ball to clear the 1" rib, bounce-outs from lowered cells. 40: lip retuned to the real robot (11.5° + 1.1 x lip: ~0° in front of the hive, ~16° from the wall); the Rhino tread's 3.5 mm squash drives the ball at 32.5 mm. 39: the undershooter's ball leaves 11° forward of vertical at lip 0 (lip ~0.6° from right in front of the hive, as on the real robot); new default build: servo hood, 330° turret with the deadzone at the front. 38: the pack rests at 13.0 V (was 12.9); optional battery drain (never in ranked). 37: the roller only pulls pollen it touches (then hard), 15% faster vectoring, intake pollen kept out of the wall, flowers feed only all the way in within ~20°. 36: start against your right-hand wall facing the raised cell, waiting pollen fight under the roller, flower pollen leave from where they sat. 35: start in front of the hive, slower vectoring, steadier shots, balls ride up through the launcher, high aim points, flowers take an angled wedge, walls hold pollen. 34: shots take the flattest arc that drops in + 2°; 'auto' aim point. 33: foam contacts: robot parts don't bounce, squeezed pollen squash (no pop-ups), short landing search. 32: intake vectoring ~15% slower (vecV 0.55 -> 0.47). 31: corner rams: popped pollen land on the others and settle where they fit, no bullet sub-stepping on the tiles (it teleported wedged pollen up to 15"), a squeezed pollen pops at most once per squeeze, never pushed through the wall. 30: held pollen go in diagonally through a 2-wide funnel (2 at a time), vectoring +15%, right side faster. 29: intake ~35% faster (row of 4 ~0.55 s); held pollen drawn rolling. 28: a row of 4 in ~0.75 s (faster grab + vectoring), best-placed waiting pollen first. 27: roller holds a touched pollen when braking (no more repelled side pollen); full pauses the intake instead of switching it off; held pollen vectored to the middle at vecV under the roller (was an instant slide); Shift toggles the intake. 26: roller grab ~1 s at full speed (driveK 0.1 -> 0.015). 25: driving in no longer erases the edge penalty (drive-in grip scaled by position). 24: slower intake + vectoring, stronger right bias, pickup point under the roller. 23: absent robots' preloads in the loading zone (always 40 pollen); auto garden slam. 22: intake always takes pollen in (faster pull, driving in helps, grip floor at the ends). 21: pollen out of the field is thrown back in. 20: no nectar on a tip. 19: real flower geometry + push-out feed, v1 wedge. 18: manual field layout + end-of-match scoring (park, cell, flowers, garden), nectar. 17: Tier 3 hive (contact-driven torque, two-way coupling, cell solver). 16: Tier 2 (strafe loss, physical shot scatter, rolling, pinch pop-out, roller bumper). 15: intake 40% slower. 14: intake speed is a hard cap (no ramming pollen in). 13: speed-controlled intake, slow edges, right-biased. 12: intake pull-in time doubled. 11: intake pull down another third. 10: intake pull halved again. 9: aim at the raised cell height, slower intake pull. 8: flower feed line / angled entry, 40A grip, turret move tuning. 7: tier-1 constants (hollow pollen, drag/lift, hive 30°, drive drag). 6: physics revamp (contacts, battery, motors, hive damper, airborne pollen hits robots)
 const RUN_STEPS = Math.round(RANKED.len / DT);
 const run = { mode: null }; // mode: null (free play) | 'ranked' | 'replay' | 'auto' | 'tele' (the TeleOp after an auto)
 
@@ -6724,6 +6747,7 @@ const AUTO = {
   settle: 0.05, shootTimeout: 6,       // wait after the last ball leaves before moving on; give up on a shot that never comes
   goV: 0.5,                            // m/s: pulling away from a shooting spot while the rest of a volley goes (shoot `go`)
   flowerV: 0.5, flowerTimeout: 8,      // creep speed onto a flower; give up on a flower that doesn't feed
+  press: 0.12,                         // m/s: once lined up, keep pressing the lip in until the pipe stops it (v57)
   collectV: 0.6, collectTimeout: 9,    // creep speed into pollen on the tiles, intake running; give up after
   // slam (the garden): drive straight into the wall at slamV with the intake running, so the row is pinned against the
   // wall and the roller can't roll the end pollen along ahead of it; keep it pressed in at slamPress and leave the moment
@@ -6735,9 +6759,11 @@ const AUTO = {
   // Limelight (scavenge): a neural-network pollen detector on a Limelight camera over the intake, like a Limelight 3A.
   // It only sees what's in its 63° field of view and within 6 ft, gets a new frame 22 times a second, each one 60 ms
   // old by the time the robot has it. Driving to pollen it can see is slower than following a planned path: the robot
-  // stops for a steady look before it commits (a fresh detection is noisy), creeps at 0.75 m/s so the frames stay sharp
+  // stops for a steady look before it commits (a fresh detection is noisy), creeps at 0.85 m/s so the frames stay sharp
   // and the target doesn't jump, and pauses briefly after each pickup to find the next one. Nothing it can't see counts
-  ll: { fov: 63, range: 72, fps: 22, lat: 0.06, look: 0.35, again: 0.15, v: 0.75, chase: 2.5, dwell: 0.6, scans: 2, scanStep: 50, timeout: 6 },
+  // (v57, vision ~13-15% quicker: first look 0.35 -> 0.30 s, later looks 0.15 -> 0.13 s, steady enough to look within 5° (was 4°)
+  // turning under 0.45 rad/s (0.3), creep 0.75 -> 0.85 m/s, dwell 0.6 -> 0.53 s. The whole hunt is ~5-9% quicker: driving dominates)
+  ll: { fov: 63, range: 72, fps: 22, lat: 0.06, look: 0.3, again: 0.13, v: 0.85, chase: 2.5, dwell: 0.53, scans: 2, scanStep: 50, timeout: 6, steadyA: 5, steadyW: 0.45 },
 };
 const AUTO_STEPS = Math.round(AUTO.len / DT);
 // LOADING ZONES, from the field tape: blue's is the box against the blue alliance wall at the audience end, red's mirrors it
@@ -7216,7 +7242,11 @@ function autoStep() {
     robot.rampTarget = 1; robot.intakeOn = robot.held.length < IC.capacity;
     // (v1.5 waits at the lineup until its arm is all the way down: it swings out past where it ends up, so it can't be
     // swinging while the robot creeps in)
-    if (A.st.there === undefined) { if (FEED.fromHere && robot.ramp < 1 && robot.rampRoom > robot.ramp) autoHold(A); else if (autoPath(A, [s.pt], AUTO.flowerV)) A.st.there = T; } else autoHold(A);
+    if (A.st.there === undefined) { if (FEED.fromHere && robot.ramp < 1 && robot.rampRoom > robot.ramp) autoHold(A); else if (autoPath(A, [s.pt], AUTO.flowerV)) A.st.there = T; }
+    else { // (v57) there: press gently on in (the pipe stops the lip at its poke depth), staying centred on the chute. Holding the
+      // line-up point instead could stop a few tenths short of where the flower feeds (the hold's push dies out near it)
+      const F = s.fl, ux = -F.nx, uy = -F.ny, f = navFrame(), lat = (s.pt[0] - f.x) * -uy + (s.pt[1] - f.y) * ux;
+      robot.cmd = autoCmd(ux * AUTO.press - uy * lat * 4, uy * AUTO.press + ux * lat * 4, s.pt[2]); }
     const settled = !robot.rampBalls.length && simTime - (robot.rampDropT || -9) > 0.3 && robot.held.every((b, i) => b.s >= FEED.seat - i * 2 * CFG.pollen.r - 1e-3);
     if (A.st.there !== undefined && (robot.held.length >= IC.capacity ? !robot.rampBalls.length : !flowerPollen(fl) && settled) || T > AUTO.flowerTimeout) {
       A.flower = s.res = { took: A.st.had - flowerPollen(fl) - robot.rampBalls.length, had: A.st.had, linked: A.st.there !== undefined };
@@ -7368,7 +7398,7 @@ function autoScavenge(A, s, T, t, next) {
   if (st.phase === 'look') {
     const [wx, wy] = autoXY(...st.at), want = autoHead(st.face);
     A.hold = [wx, wy, want]; autoHold(A);
-    const steady = Math.abs(wrap(want - f.a)) < 4 * DEG && Math.abs(robot.body.getAngularVelocity()) < 0.3;
+    const steady = Math.abs(wrap(want - f.a)) < L.steadyA * DEG && Math.abs(robot.body.getAngularVelocity()) < L.steadyW;
     if (!steady) { st.lt = null; return; }
     if (st.lt === null) st.lt = T;
     // the first look is a long steady one, unless it was already tracking pollen that's in this frame
