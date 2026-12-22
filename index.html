@@ -16,6 +16,8 @@
   #wrap { flex: 1; position: relative; min-width: 0; }
   #field { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
   #field3d { position: absolute; inset: 0; width: 100%; height: 100%; display: none; touch-action: none; }
+  #lost3d { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(340px, 80%); padding: 10px 14px; border: 1px solid var(--line);
+    border-radius: 8px; background: rgba(20,22,27,.92); color: var(--text); text-align: center; pointer-events: none; }
   #viewbar { position: absolute; left: 12px; bottom: 12px; display: flex; gap: 6px; align-items: center; }
   #viewbar .seg { margin: 0; gap: 0; } #viewbar .seg button { border-radius: 0; padding: 4px 12px; font-weight: 600; }
   #viewbar .seg button:first-child { border-radius: 6px 0 0 6px; } #viewbar .seg button:last-child { border-radius: 0 6px 6px 0; border-left: 0; }
@@ -86,7 +88,7 @@
   .ov ul { margin: 10px 0; padding-left: 18px; color: var(--muted); } .ov li { margin: 3px 0; } .ov li b { color: var(--text); font-weight: 600; }
   .ov .row { margin-top: 14px; }
   button.pri { background: var(--pollen); color: #1a1a12; border-color: var(--pollen); font-weight: 700; }
-  button.pri:hover { background: #ffd43b; } button:disabled { opacity: .5; cursor: default; }
+  button.pri:hover { background: #ffd43b; } button:disabled, body:has(#ovResult:not([hidden])) #bReset { opacity: .5; cursor: default; }
   .big { font-size: 15px; color: var(--muted); margin: 6px 0 2px; } .big b { font-size: 44px; color: var(--pollen); font-variant-numeric: tabular-nums; margin-right: 6px; }
   .fld { display: grid; gap: 3px; margin-top: 10px; color: var(--muted); font-size: 12px; }
   .fld input { background: #2a2f38; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; font: inherit; font-size: 14px; }
@@ -1299,6 +1301,7 @@
 <body>
 <div id="app">
   <div id="wrap"><canvas id="field3d"></canvas><canvas id="field"></canvas>
+    <div id="lost3d" role="status" hidden>The graphics card dropped the 3D view. It comes back by itself when it can; the sim keeps running, and T switches to 2D.</div>
     <div id="viewbar"><div class="seg"><button data-v="2d" title="Top-down view (T)">2D</button><button data-v="3d" title="3D view (T)">3D</button></div>
       <select id="sCam" title="3D camera (G)" hidden></select></div>
     <div id="score">
@@ -1319,7 +1322,7 @@
         <li><b>Score</b> is your alliance's points (20 per tip). Ties go to more pollen scored (shot into your hive's raised cell).</li>
         <li><b>Your current robot build</b> is used and locked until the buzzer. Shot consistency is fixed (the same for everyone).</li>
         <li><b>Your controls are recorded</b>, so anyone can watch the run and check the score.</li>
-        <li>Esc, Backspace or Reset cancels the run.</li>
+        <li>Esc, or the panel's Reset field button, cancels the run.</li>
       </ul>
       <div class="sub">Build: <span id="kBuild"></span></div>
       <div class="sub" style="margin-top:4px">Leaderboard category: <b id="kCat" style="color:var(--text)"></b> · posts to <span id="kWhere"></span></div>
@@ -1551,7 +1554,7 @@
       <tr><td>T</td><td>2D / 3D view</td></tr>
       <tr><td>G</td><td>Next 3D camera (driver station, chase, turret camera, orbit, overhead)</td></tr>
       <tr><td>Backspace</td><td>Reset field (not during a run: Esc ends it)</td></tr>
-      <tr><td>Esc</td><td>Cancel a ranked run / stop an auto / exit a replay</td></tr>
+      <tr><td>Esc</td><td>Cancel a ranked run / stop an auto / exit a replay. After the buzzer, while the field settles: straight to the result</td></tr>
     </table>
     <table class="keys" style="margin-top:8px">
       <tr><td colspan="2"><b id="hPad">Controller: press any button to connect</b></td></tr>
@@ -1705,7 +1708,7 @@ const CFG = {
     // pauses only while no hood angle would land a ball at the speed the wheel has right now (it doesn't wait for the
     // wheel to be back at its setpoint; the hood takes up the droop). So a heavy flywheel (small droop per ball) empties
     // all four in ~0.21 s.
-    feedHood: 0.15, feedUnder: 0.07, feedInterval: 0.15, readyTol: 0.01, burstTol: 0.01, preciseTol: 0.038, fastInterval: 0.073, // v1.5 LB: the wheel (as the encoder reads it) back within 3.8% (~0.28 s a ball, the same each time); RB: a ball every 0.073 s at most (4 in ~0.22 s, the team's number)
+    feedHood: 0.15, feedUnder: 0.07, feedInterval: 0.15, readyTol: 0.01, burstTol: 0.01, fastInterval: 0.073, // fastInterval: v1.5 RB, a ball every 0.073 s at most (4 in ~0.22 s, the team's number). Slow fire (LB) takes twice the rapid interval on both robots
     aimTol: 2 * DEG,
     // turret drive: two Axon MINI MK2 servos in servo mode at 6.0 V on a 1:1 final ratio. Each is 0.09 s/60° with no load
     // (667°/s) and 25 kg·cm (2.45 N·m) stall, so together 4.9 N·m. The turret (shooter, its motors and the plate: about
@@ -1896,7 +1899,7 @@ function pathAt(P, s) { // point and unit tangent at s
 //    the frame (9.5" out, 5.4" up), with a short wedge ramp on the end that lies on the tiles 13-15.7" out; stowed, it
 //    swings up and back 165°, leaning back over the intake toward the turret. Transfer: up a ramp under a row of 32 mm gecko wheels to the stopper, then up through the
 //    turret bearing to the flywheel. The turret's axis is 2" behind the centre (shots leave from there). Its intake and
-//    transfer run faster, so the next ball reaches the flywheel 20% sooner (feedK). The shooter itself is still v1's
+//    transfer run faster, so the next ball reaches the flywheel a little sooner (feedK). The shooter itself is still v1's
 //    (same exit heights and hood / lip): the CAD's ball leaves lower, ~10.6", which `exit` can set Wheels: 104 mm mecanums 4.4" behind / 4.6" ahead of the centre, 6.25" out
 const ROBOT_MODELS = {
   v1: { name: 'v1', note: 'v1: the original turret bot. 14" frame, arc-armed flower ramp, turret on the centre.', size: 14, lx: 5.0, ly: 4.6, turretX: 0, exit: 0, feedK: 1, jDefault: 4390,
@@ -2267,14 +2270,16 @@ function throwIn(b) {
   b.x = x0; b.y = y0; b.z = z0; b.vx = (lx - x0) / T; b.vy = (ly - y0) / T; b.vz = (b.r - z0 + 0.5 * G * T * T) / T;
   b.wx = b.wy = b.wz = 0; b.outT = 0; b.shot = null; b.owner = null; b.age = 0; b.state = 'air';
 }
+// (nectar too, except what's still in the human player's tray; one that left the field is put down inside the wall near
+// where it went out, not lobbed, so the return itself can't drop it into a flower or a hive)
 function returnBalls(dt) {
   for (const b of balls) {
-    if (b.kind !== 'pollen') continue;
+    if (b.tray) continue;
     if (b.state === 'outside') {
       b.outT = (b.outT || 0) + dt;
-      if (b.outT > RETURN.outDelay && !settling) { throwIn(b); flash('Pollen out of the field: thrown back in'); }
+      if (b.outT > RETURN.outDelay && !settling) { if (b.kind === 'pollen') { throwIn(b); flash('Pollen out of the field: thrown back in'); } else if (returnBall(b)) flash('Nectar out of the field: put back in'); }
     } else if (!settling && b.state === 'air' && b.age > RETURN.stuckAge && (b.z > b.r * 2 || b.age > RETURN.airMax)) { // (or hung in the air anywhere; not after the buzzer: nobody touches the field then)
-      if (returnBall(b)) flash('Pollen stuck on a hive: put back on the floor');
+      if (returnBall(b)) flash(`${b.kind === 'pollen' ? 'Pollen' : 'Nectar'} stuck on a hive: put back on the floor`);
     }
   }
 }
@@ -2317,15 +2322,29 @@ function endTally() {
   return t;
 }
 // the buzzer: everything stops driving, then the field is left to come to rest (a hive mid-tip finishes, shots in the air
-// land: 10.5 A, C-E) before it's scored. Deterministic, so ranked replays score the same
+// land: 10.5 A, C-E) before it's scored. Deterministic, so ranked replays score the same. At rest = nothing in the air and
+// both hives, and the balls in their cells, still for quiet s in a row: the last shot in can take over a second to roll to
+// where its weight starts the tip. A full tip after that is ~2.5 s; one that rocks for ever is scored at the cap.
+// And nothing still rolling on the tiles at that moment (it could be on its way into or out of a garden)
+const SETTLE = { quiet: 1.5, max: 10, ball: 0.02 }; // s, s, m/s
+let settleN = 0, settleQ = 0; // steps since the buzzer, and quiet ones in a row
+function settleStart() {
+  for (const bt of bots) Object.assign(bt, { cmd: { fx: 0, fy: 0, turn: 0 }, cmdTarget: { fx: 0, fy: 0, turn: 0 }, shooting: false, volley: null, lbHold: false, intakeOn: false, padIntake: false, outtake: false, burstN: 0, trimYaw: 0, trimTps: 0, feedPow: 1, stream: false });
+  settling = true; settleN = settleQ = 0;
+}
+function settleStep() { // one physics step of it; true once it's done
+  physStep(); settleN++;
+  settleQ = !balls.some(b => b.state === 'air' || b.state === 'spill') && Object.values(hives).every(h => Math.abs(h.omega) < 0.02 && Math.abs(h.theta) > CFG.hive.maxTilt - 1 * DEG
+    && h.cells.every(c => c.balls.every(b => Math.hypot(b.vcx, b.vct, b.vcn) < SETTLE.ball))) ? settleQ + 1 : 0;
+  return settled();
+}
+const settled = () => settleN >= SETTLE.max / DT || settleQ >= SETTLE.quiet / DT && !balls.some(b => b.state === 'ground' && b.body.getLinearVelocity().length() >= SETTLE.ball);
+// scores the end of the match, first running whatever is left of the settle (all of it, when nothing has stepped it: the
+// headless scripts). In the page the settle has been stepped in real time by then (buzzer, replayOne)
 function finishMatch() {
   if (score.end) return score.end;
-  for (const bt of bots) Object.assign(bt, { cmd: { fx: 0, fy: 0, turn: 0 }, cmdTarget: { fx: 0, fy: 0, turn: 0 }, shooting: false, volley: null, intakeOn: false, padIntake: false, burstN: 0, trimYaw: 0, trimTps: 0, feedPow: 1, stream: false });
-  settling = true;
-  for (let i = 0; i < 4 / DT; i++) {
-    physStep();
-    if (i > 0.5 / DT && !balls.some(b => b.state === 'air') && Object.values(hives).every(h => Math.abs(h.omega) < 0.02 && Math.abs(h.theta) > CFG.hive.maxTilt - 1 * DEG)) break;
-  }
+  if (!settling) settleStart();
+  while (!settled()) settleStep();
   settling = false;
   const t = endTally();
   for (const a of ['blue', 'red']) { score[a] += t[a].total; score.lp[a] += t[a].park; }
@@ -2375,6 +2394,7 @@ function makeHive(all) {
 
 function resetField() {
   if (run.mode && !run.resetting) stopRun(runStopMsg()); // Reset button mid-run (the keys are off then: runKeyHint)
+  settling = false; run.settle = null; // (a reset while a match was settling)
   makeWorld();
   balls = []; simTime = 0; odoRng = 0x9e3779b9; // (drift repeats run to run: the same driving drifts the same way)
   score.blue = score.red = score.tips.blue = score.tips.red = score.pollen.blue = score.pollen.red = 0;
@@ -2856,8 +2876,10 @@ function intakeStep(dt) {
   const cR = rampClearance(f) - 0.1 * IN, cA = armClearance(f) - 0.1 * IN; // stops just short: the servo can't shove the robot off the wall
   robot.rampRoom = FEED.fromHere ? Math.min(rampRoomFrom(cR, FEED.reach, robot.ramp), rampRoomFrom(cA, FEED.armReach, robot.ramp))
     : Math.min(rampRoomFor(cR), rampRoomFor(cA, FEED.armSwept));
+  // (after the buzzer the arm stays where it is, and no more pollen comes out of a flower onto it: see below)
   let next = clamp(robot.ramp + Math.sign(robot.rampTarget - robot.ramp) * dt / RC.deployTime, 0, 1);
-  if (robot.rampTarget === 1) next = Math.min(next, Math.max(robot.ramp, robot.rampRoom));
+  if (settling) next = robot.ramp;
+  else if (robot.rampTarget === 1) next = Math.min(next, Math.max(robot.ramp, robot.rampRoom));
   else if (FEED.fromHere) next = Math.max(next, Math.min(robot.ramp, Math.max(rampRoomUp(cR, FEED.reach, robot.ramp), rampRoomUp(cA, FEED.armReach, robot.ramp))));
   // the swinging wedge and arms carry pollen in front along with them (rampSweep); one pinned where it can't go (a wall
   // or a corner every way) stops the swing like a wall would
@@ -3025,7 +3047,7 @@ function intakeStep(dt) {
   // the wedge is under the bottom pollen: it rolls off the peak; the stack falls a pollen onto the wedge (sqrt(2h/g)) and
   // that one follows once the last is a diameter down the ramp. A nectar resting in the middle ring stops it (G418)
   const fl = robot.flowerLink, last = RB[RB.length - 1];
-  if (fl && fl.balls.length && fl.balls[0].kind === 'pollen' && fl.cd <= 0 && (!last || last.s >= d2 + 0.15 * IN) && H.length + RB.length < IC.capacity) {
+  if (fl && !settling && fl.balls.length && fl.balls[0].kind === 'pollen' && fl.cd <= 0 && (!last || last.s >= d2 + 0.15 * IN) && H.length + RB.length < IC.capacity) {
     const zs = flowerStack(fl), b = fl.balls.shift(), q = robot.flowerQ ?? 1, side = robot.flowerSide || 1, r1 = rand(), r2 = rand();
     const nb = fl.balls[0], drop = nb ? Math.max(0, zs[1] - Math.max(FEED.lip[1] + nb.r, NECTAR_REST(nb.r))) : 0;
     fl.cd = Math.sqrt(2 * drop / G) / (0.35 + 0.65 * q) / RC.flowK; // (flowK: the stack comes down and out a bit quicker than a free drop)
@@ -3391,6 +3413,15 @@ function freeSpot(b, x, y, maxR = 24 * IN, own = null) { // (own: a robot whose 
 // where a pollen comes down onto the tiles: room within landR, or else right where it is (inside the walls), and the
 // solver eases it apart from whatever it's touching a little each step. Never a jump across the field
 function landSpot(b, x, y) { const lim = HALF - b.r - 0.02 * IN, cx = clamp(x, -lim, lim), cy = clamp(y, -lim, lim); return freeSpot(b, cx, cy, CFG.floor.landR) || [cx, cy]; }
+// a ball that has come to rest on top of the A-frame's centre panel, a foot bar or a flower: the way off (a unit vector),
+// the nearest side (a flower: into the field, never over the wall). null: it isn't on one
+function offEdge(b) {
+  const on = (x0, x1, y0, y1, top) => b.x > x0 - b.r && b.x < x1 + b.r && b.y > y0 - b.r && b.y < y1 + b.r && b.z > top && b.z < top + b.r + 0.5 * IN;
+  const P = ACM_PANEL; if (on(P.x0, P.x1, P.y0, P.y1, P.z1)) return [0, Math.sign(b.y) || 1];
+  for (const a of AFRAME_IN) if (on(a.x0 * IN, a.x1 * IN, a.y0 * IN, a.y1 * IN, a.h * IN)) return [b.x < (a.x0 + a.x1) / 2 * IN ? -1 : 1, 0];
+  for (const fl of flowers) if (on(fl.x0, fl.x1, fl.y0, fl.y1, FLOWER_TOP)) return [fl.nx, fl.ny];
+  return null;
+}
 function airBallStep(b, dt, dry) {
   {
     b.age += dt;
@@ -3453,13 +3484,14 @@ function airBallStep(b, dt, dry) {
     if (done) return null;
     // a ball resting on a cell rim or the A-frame rolls off instead of hovering
     b.still = Math.hypot(b.vx, b.vy, b.vz) < 0.25 && b.z > b.r * 1.5 ? (b.still || 0) + dt : 0;
-    if (b.still > 0.3) { const sy = Math.sign(b.y) || 1; b.vy += sy * 0.6; b.y += sy * 0.5 * IN; b.still = 0; }
+    if (b.still > 0.3) { const e = offEdge(b); if (e) { b.vx += e[0] * 0.6; b.vy += e[1] * 0.6; } else { const sy = Math.sign(b.y) || 1; b.vy += sy * 0.6; b.y += sy * 0.5 * IN; } b.still = 0; }
     // A-frame center panel
     const P = ACM_PANEL;
     if (b.x > P.x0 - b.r && b.x < P.x1 + b.r && b.y > P.y0 - b.r && b.y < P.y1 + b.r && b.z > P.z0 - b.r && b.z < P.z1 + b.r) {
-      if (pz >= P.z1 + b.r) airHit(b, 0, 0, 1, 0.4, 0.3); else if (pz <= P.z0 - b.r) airHit(b, 0, 0, -1, 0.4, 0.3);
+      const top = pz >= P.z1 + b.r; // (on top it keeps moving across, or it could never roll off: put back where it was every step)
+      if (top) airHit(b, 0, 0, 1, 0.4, 0.3); else if (pz <= P.z0 - b.r) airHit(b, 0, 0, -1, 0.4, 0.3);
       else if (px <= P.x0 - b.r || px >= P.x1 + b.r) airHit(b, Math.sign(px), 0, 0, 0.4, 0.3); else airHit(b, 0, Math.sign(py) || 1, 0, 0.4, 0.3);
-      b.x = px; b.y = py; b.z = pz;
+      if (!top) { b.x = px; b.y = py; } b.z = pz;
     }
     // flowers are solid — balls bounce off, they cannot be scored into them
     for (const fl of flowers) {
@@ -3480,9 +3512,10 @@ function airBallStep(b, dt, dry) {
           if (vn < 0.2) { b.vx += (0.2 - vn) * ex; b.vy += (0.2 - vn) * ey; }
           continue;
         }
-        if (pz >= FLOWER_TOP + b.r) airHit(b, 0, 0, 1, 0.4, 0.3); else if (px <= fl.x0 - b.r || px >= fl.x1 + b.r) airHit(b, px < fl.cx ? -1 : 1, 0, 0, 0.4, 0.3);
+        const top = pz >= FLOWER_TOP + b.r; // (as on the panel: it can roll off)
+        if (top) airHit(b, 0, 0, 1, 0.4, 0.3); else if (px <= fl.x0 - b.r || px >= fl.x1 + b.r) airHit(b, px < fl.cx ? -1 : 1, 0, 0, 0.4, 0.3);
         else airHit(b, 0, py < fl.cy ? -1 : 1, 0, 0.4, 0.3);
-        b.x = px; b.y = py; b.z = Math.max(pz, b.r);
+        if (!top) { b.x = px; b.y = py; } b.z = Math.max(pz, b.r);
       }
     }
     // A-frame feet
@@ -3495,9 +3528,10 @@ function airBallStep(b, dt, dry) {
           if (vn < 0.2) { b.vx += (0.2 - vn) * ex; b.vy += (0.2 - vn) * ey; }
           continue;
         }
-        if (pz >= a.h * IN + b.r) airHit(b, 0, 0, 1, 0.4, 0.3);
+        const top = pz >= a.h * IN + b.r;
+        if (top) airHit(b, 0, 0, 1, 0.4, 0.3);
         else if (px <= a.x0 * IN - b.r || px >= a.x1 * IN + b.r) airHit(b, px < (a.x0 + a.x1) / 2 * IN ? -1 : 1, 0, 0, 0.4, 0.3); else airHit(b, 0, py < 0 ? -1 : 1, 0, 0.4, 0.3);
-        b.x = px; b.y = py; b.z = Math.max(pz, b.r);
+        if (!top) { b.x = px; b.y = py; } b.z = Math.max(pz, b.r);
       }
     }
     // perimeter walls (11" tall)
@@ -3506,6 +3540,9 @@ function airBallStep(b, dt, dry) {
       // (from the field side: its centre was inside the wall's face, even if it started the step squashed into it)
       if (Math.abs(b.x) > lim && Math.abs(px) < HALF) { b.x = Math.sign(b.x) * lim; airHit(b, -Math.sign(b.x), 0, 0, 0.45, 0.3); }
       if (Math.abs(b.y) > lim && Math.abs(py) < HALF) { b.y = Math.sign(b.y) * lim; airHit(b, 0, -Math.sign(b.y), 0, 0.45, 0.3); }
+      // and from outside: one bouncing back off the floor out there hits the wall's outer face, it doesn't come in through it
+      if (Math.abs(px) >= HALF && Math.abs(b.x) < HALF + b.r && Math.abs(b.y) < HALF && b.vx * px < 0) { b.x = px; airHit(b, Math.sign(px), 0, 0, 0.45, 0.3); }
+      if (Math.abs(py) >= HALF && Math.abs(b.y) < HALF + b.r && Math.abs(b.x) < HALF && b.vy * py < 0) { b.y = py; airHit(b, 0, Math.sign(py), 0, 0.45, 0.3); }
     }
     airRobots(b);
     airGround(b, dt, dry); if (b.state !== 'air') return null;
@@ -3755,12 +3792,18 @@ const FLY = {
   // - squeeze hysteresis: the 30A tread and the foam shell are both lossy. The 3.5 mm squeeze presses with
   //   squeeze x (60 N/mm in series with 7 N/mm) = ~22 N, and rolling through it costs crr (0.15: perforated foam-like
   //   shell on 30A rubber, both very lossy) of that on both contacts (wheel and ramp) over the launcher's ~75 mm path:
-  //   ~0.5 J out of the wheel every ball, about what the ball itself carries away. The dip per ball at the default
-  //   inertia goes from 3.8% to 5.0%
+  //   ~0.5 J out of the wheel every ball (v67: ~1.5 J, see crr below)
   // - bearings, belt and air: dragT at the flywheel shaft (kF is tuned to hold speed against it, so it only shows when
   //   the loop has to push)
   // - the encoder speed the code acts on (the lip, the ready check) is a filtered, late reading: measTc
-  kTread: 60e3, kShell: 7e3, crr: 0.15, pathLen: 0.075, dragT: 0.012,
+  // v67, fitted to BIOBUZZ teams' own logs with this pollen (the wheel barely dropped over a volley here: ~7% where
+  // theirs lose 11-15%, because the motors ran to the datasheet and refilled the wheel between balls):
+  // - crr 0.15 -> 0.46: ~1.5 J a ball. Team 33541 (950 g·cm², 4,450 rpm) reads 290-370 rpm a ball, up to ~550: 1.5-2.8 J
+  //   out of the wheel each, sharing momentum included. This is the top of that range (3.5 mm is a tight squeeze)
+  // - dragV: friction that grows with speed. Their installed motor tops out at ~4,730 rpm at 12 V, not 6,000: its speed
+  //   line is 25% steeper than the datasheet's. Two motors share one shaft's friction here, so half that
+  // - the velocity loop acts on the encoder's late reading (wMeas), as on a hub, not on the wheel's exact speed
+  kTread: 60e3, kShell: 7e3, crr: 0.46, pathLen: 0.075, dragT: 0.012, dragV: 0.125,
   measTc: 0.05,
   ratio: 1, pulleys: [24, 24],
 };
@@ -3821,11 +3864,11 @@ const wheelFor = v => v / (FLY.gripEff * flyEta() * treadR()) * (1 + flyBeta());
 function flyCmdV(w, wt, vb) {
   if (w < wt * (1 - FLY.satBand)) return vb;
   if (w > wt * (1 + FLY.satBand)) return -vb;
-  return clamp(12 * (wt / flyFree() + FLY.freeCurrent / FLY.stallCurrent + FLY.dragT / flyStall()) + FLY.kP * (wt - w), -vb, vb);
+  return clamp(12 * (wt / flyFree() * (1 + FLY.dragV) + FLY.freeCurrent / FLY.stallCurrent + FLY.dragT / flyStall()) + FLY.kP * (wt - w), -vb, vb);
 }
 function flyTorque(w, V) {
   const ts = flyStall();
-  return ts * (V / 12 - w / flyFree()) - (ts * FLY.freeCurrent / FLY.stallCurrent + FLY.dragT) * Math.sign(w);
+  return ts * (V / 12 - w / flyFree() * (1 + FLY.dragV)) - (ts * FLY.freeCurrent / FLY.stallCurrent + FLY.dragT) * Math.sign(w);
 }
 // time until `shots` balls have fired from wheel speed w0 at target wt (first fires the moment it's in tolerance)
 function flyRun(w0, wt, shots) {
@@ -3862,6 +3905,7 @@ const flyTuneP = () => { const ts = flyStall(); FLY.kP = Math.max(0.001, (flyJ()
 function chooseBelt() {
   const S = CFG.shooter, seen = new Set(), Jset = S.J; let best = null;
   S.J = 0.75 * LB * IN * IN; // (v1's belt was picked around a 0.75 lb·in² flywheel)
+  const L0 = { crr: FLY.crr, dragV: FLY.dragV }; FLY.crr = 0.15; FLY.dragV = 0; // (v67) ...and before the real launcher losses: the robot keeps the pulleys it has
   for (const a of FLY.teeth) for (const b of FLY.teeth) {
     const g = a / b, key = g.toFixed(3);
     if (g < 0.4 || g > 2.5 || seen.has(key)) continue; seen.add(key);
@@ -3871,9 +3915,9 @@ function chooseBelt() {
     if (!best || t < best.t - 1e-4) best = { t, g, a, b };
   }
   if (!best) best = { g: 2.5, a: 40, b: 16 };
-  S.J = Jset; FLY.ratio = best.g; FLY.pulleys = [best.a, best.b]; flyTuneP();
+  Object.assign(FLY, L0); S.J = Jset; FLY.ratio = best.g; FLY.pulleys = [best.a, best.b]; flyTuneP();
 }
-// Derived numbers for the HUD: dip per shot, recovery, 4-ball burst, spin-up (simulated with the same model)
+// Derived numbers for the HUD: dip per shot, recovery, spin-up (simulated with the same model), 4-ball burst
 function applyShooterSpecs() {
   // inertia: the slider is the flywheel mass added to the shaft. v1.5 also always spins its Rhino wheel, the hub and
   // pulley (fixedJ); v1's number was the whole shaft
@@ -3892,7 +3936,8 @@ function applyShooterSpecs() {
     refRpm: wt * 60 / (2 * Math.PI), energy: 0.5 * flyJ() * wt * wt,
     dip: 1 - flyAfter(wt) / wt,
     recover: flyRun(flyAfter(wt), wt, 1),
-    burst: flyRun(wt, wt, 4),
+    // rapid fire waits for nothing after the first ball: one every feed interval, whatever the wheel does (v1.5's transfer: fastInterval)
+    feed: RM.gecko ? S.fastInterval : S.feedInterval, burst: 3 * (RM.gecko ? S.fastInterval : S.feedInterval),
     spinup: flyRun(0, wt, 1),
     wheels: S.J / FLY.jWheel, totalGcm2: flyJ() / GCM2,
   };
@@ -4293,13 +4338,12 @@ function autoAimStep(fe, v) {
   const mine = robot === player || robot.autoLead, slow = Math.hypot(v.x, v.y) < 0.15;
   for (let i = 0, n = !mine ? 1 : slow ? 12 : 3; A.gen && i < n; i++) { // (stopped: hurry, it's about to shoot)
     const r = A.gen.next(); if (!r.done) continue;
-    A.gen = null; A.stale = false; const R = r.value; if (!R) continue;
+    A.gen = null; const R = r.value; if (!R) continue;
     const cur = R.merit[A.pick]; // keep the current point unless the new one beats it by a clear margin
     A.next = cur === undefined || R.merit[R.best] - cur > CFG.shooter.autoAimHyst ? R.best : null; A.nextAt = A.at;
     if (!A.next) A.pickAt = A.at; // the current point is still the one for here
     A.now = !!A.next && (cur === undefined || (R.prec[A.pick] || 0) < 6 && R.prec[R.best] === 6); // the current one is missing: switch even mid-volley
   }
-  if (A.gen && moved) A.stale = true;
   const away = !A.pickAt || Math.hypot(fe.x - A.pickAt.x, fe.y - A.pickAt.y) > 3 * IN;
   if (A.next && (A.now || away || !robot.shooting && !robot.volley)) { A.pick = A.next; A.pickAt = A.nextAt; A.next = null; }
 }
@@ -4355,7 +4399,8 @@ function sotmLands(fe, so, ve, nSig, yr) {
   const hr = S.under ? S.lipRate : S.hoodRate, el0 = robot.hood + clamp(robot.hoodCmd - robot.hood, -hr * tf, hr * tf);
   // the turret over the run-up: at its own speed now, and at the speed it's being told to track (a turret still slewing
   // slows as it arrives): the ball has to land either way
-  const yb = robot.aEstNow + yr * tf + robot.turret, yw0 = yb + robot.turretVel * tf, yw1 = yb + (robot.ffSO ?? robot.turretVel) * tf, cell = robot.sol.T.cell;
+  // (less the driver's turret trim: it's there to take out an error the code can't see, so the aim without it is what lands)
+  const yb = robot.aEstNow + yr * tf + robot.turret - (robot.trimYaw || 0), yw0 = yb + robot.turretVel * tf, yw1 = yb + (robot.ffSO ?? robot.turretVel) * tf, cell = robot.sol.T.cell;
   const fly = (dv, dy, de, yw = yw0) => { const sp = ve * (1 + dv), el = el0 + de, y = yw + dy, ux = Math.cos(y), uy = Math.sin(y);
     return dryShot(px, py, S.exitHeight, sp * Math.cos(el) * ux + vx, sp * Math.cos(el) * uy + vy, sp * Math.sin(el), cell, sp, ux, uy, false); }; // (a release gate: in the hole is enough, as before the stay-in check; the solver already picked an arc that stays where there is one)
   robot.lastPred = { px, py, vx, vy, el0, yw0, ve, t: simTime }; // (for the HUD / tests)
@@ -4399,7 +4444,7 @@ function shooterStep(dt) {
     const key = [fs.x / IN, fs.y / IN, v.x * 20, v.y * 20, T.h.theta / DEG * 5, S.J * 1e6].map(Math.round).join() + S.counterRoller + S.crRemove + S.under + (S.hoodFixed ? fixedAlpha() : '') + opts.moveComp + aimKeyNow() + T.cell.side + alliance;
     // (v46) a search runs to the end before the next one starts, and the next starts the moment it's done: a moving robot
     // changes the key every step, and restarting every 1/12 s meant a full search (~22 steps) never finished while driving
-    if (key !== robot.solKey) { if (robot.solGen) robot.solveCd = 0; else { robot.solKey = key; robot.solGen = solveShot(fs, T, v); robot.solT = T; robot.solVS = { x: v.x / lk, y: v.y / lk }; } }
+    if (key !== robot.solKey) { if (robot.solGen) robot.solveCd = 0; else { robot.solKey = key; robot.solGen = solveShot(fs, T, v); robot.solT = T; robot.solVS = lk ? { x: v.x / lk, y: v.y / lk } : null; } } // (lead at 0%: the answer ignores the robot's velocity, so there's none to wait for)
   }
   if (robot.solGen) { // a fixed slice of the search each physics step (2 candidates for you, 1 per AI: ~1 ms), keeping the
     // best answer so far live. A count, not a time budget, so a replay makes exactly the same choices on any computer
@@ -4422,8 +4467,8 @@ function shooterStep(dt) {
   const IP = interpActive(); let ipSet = null;
   if (IP) {
     const Tw = targetPoint('window'); robot.ipDist = Math.hypot(Tw.x - fe.x, Tw.y - fe.y); robot.ipT = targetPoint();
-    if (IP === 'tune') { if (!INTERP.set) tuneInit(robot.ipDist / IN); ipSet = { w: INTERP.set.rpm * Math.PI / 30, alpha: lipToAlpha(INTERP.set.lip) }; }
-    else ipSet = interpAt(robot.ipDist / IN);
+    if (IP === 'tune') { tuneStep(robot.ipDist / IN); ipSet = { w: INTERP.set.rpm * Math.PI / 30, alpha: lipToAlpha(INTERP.set.lip) }; }
+    else { ipSet = interpAt(robot.ipDist / IN); ipSet.lip = lipFit(ipSet.lip); ipSet.alpha = lipToAlpha(ipSet.lip); } // (the angle the hood really goes to)
   }
   robot.ipMode = IP; robot.ipSet = ipSet;
   // (a power trim: the wheel runs trimW faster than the aim asks, and the hood sets itself as if it didn't. Not while tuning)
@@ -4466,7 +4511,8 @@ function shooterStep(dt) {
   const flat = Math.PI / 2 - S.hoodMax, steep = Math.PI / 2 - S.hoodMin;
   if (robot.hood === undefined) robot.hood = flat;
   const fixed = S.hoodFixed && sol && sol.vLow !== undefined; // a fixed-hood answer (the table has one angle and a speed band)
-  const comp = !table ? null : fixed ? (vReady >= sol.vLow && vReady <= sol.vHigh * (1 + S.readyTol) ? sol.alpha : null) : SO ? sotmHood(SO.rows, vBall, sol.bandLo) : hoodForSpeed(sol, vReady / liveR);
+  // (half of readyTol of slack at the bottom: where the band is one speed, vLow = vHigh, the wheel settles a hair under it and was never ready)
+  const comp = !table ? null : fixed ? (vReady >= sol.vLow * (1 - S.readyTol / 2) && vReady <= sol.vHigh * (1 + S.readyTol) ? sol.alpha : null) : SO ? sotmHood(SO.rows, vBall, sol.bandLo) : hoodForSpeed(sol, vReady / liveR);
   robot.hoodComp = comp; // null: the wheel is too slow for any arc, the hood waits at the slowest one
   if (S.hoodFixed) robot.hood = robot.hoodCmd = fixedAlpha(); // bolted in place
   else {
@@ -4576,7 +4622,7 @@ function shooterStep(dt) {
   const moving = opts.moveComp && !ipSet && Math.hypot(vRaw.x, vRaw.y) > 0.1;
   const wtCmd = moving ? clamp(wt + robot.wtRate * som('wheelLead'), wt * 0.9, Math.min(flyFree() * 0.98, wt * 1.1)) : wt;
   robot.flyVc -= dt;
-  if (robot.flyVc <= 0) { robot.flyV = S.burstBoost && (robot.volley === 'fast' || robot.volley === 'dump') && robot.shooting && (robot.held.length || robot.launching.length) && robot.w < wtCmd ? robot.batt : flyCmdV(robot.w, wtCmd, robot.batt); robot.flyVc = FLY.loopDt; }
+  if (robot.flyVc <= 0) { robot.flyV = S.burstBoost && (robot.volley === 'fast' || robot.volley === 'dump') && robot.shooting && (robot.held.length || robot.launching.length) && (robot.wMeas ?? robot.w) < wtCmd ? robot.batt : flyCmdV(robot.wMeas ?? robot.w, wtCmd, robot.batt); robot.flyVc = FLY.loopDt; }
   const fpw = robot.pwr ?? 1, tau = fpw * flyTorque(robot.w, robot.flyV) - (1 - fpw) * flyStall() * FLY.freeCurrent / FLY.stallCurrent * Math.sign(robot.w); // (browned out: coasts)
   robot.w = Math.max(0, robot.w + tau / flyJ() * dt);
   robot.wMeas = robot.wMeas === undefined || robot.w === 0 ? robot.w : robot.wMeas + (robot.w - robot.wMeas) * Math.min(1, dt / FLY.measTc); // (what the encoder reading says)
@@ -4626,7 +4672,7 @@ function shooterStep(dt) {
   // to match the ball's speed (atSpeed), so it streams the balls while the hood soaks up the droop
   // fixed hood: the band check is in atSpeed; the kicker-fed hood still waits for the wheel to be back within burstTol
   const good = robot.atSpeed && fresh && !robot.turretHold && (S.under || Math.abs(robot.w - wt) / wt < S.burstTol);
-  // "Only launch when ready" / v1's 'wait' also need a real answer with the turret on it (as the AI's solRobust): with no
+  // "Only launch when ready" also needs a real answer with the turret on it (as the AI's solRobust): with no
   // answer atSpeed passes on wheel speed alone, and a BLOCKED one (no arc lands) is a placeholder, so they fired every
   // ball at nothing. The checkbox holds every trigger to that (rapid and slow fire too: Space on v1.5 is rapid fire)
   const answer = !!(ipSet || sol && sol.v && !sol.blocked), goodWait = good && answer && robot.locked, wr = opts.waitReady && !robot.ai;
@@ -4634,14 +4680,12 @@ function shooterStep(dt) {
   // passed on wheel speed alone and the ball went nowhere near) and the turret on its lead: the lead keeps changing as the
   // robot moves, and a turret still catching up throws a moving shot a long way off
   const moveOk = !!(sol && sol.v && !sol.blocked && table) && robot.locked;
-  // controller volleys (v53+): LB slow fire feeds a ball every 2 x the rapid interval once the turret is on target, RB rapid fire streams
+  // controller volleys (v53+; v1's too): LB slow fire feeds a ball every 2 x the rapid interval once the turret is on target, RB rapid fire streams
   // autonomous ('rapid'): full rapid fire. The next ball goes as soon as one is staged and the shot would still land: the
   // wheel anywhere in the speed band the hood can make up for (the hood steepens to soak up the droop), turret on target
   // v1.5's bumpers. Fast (RB): the stopper's out and every ball goes up as the geckos bring it, at whatever speed the
-  // wheel has when it gets there. Precise (LB): the stopper holds each ball until the wheel is back within preciseTol of
-  // its target and the turret's on target, so every ball leaves at the same speed (a heavier wheel droops less per ball,
-  // so it waits less)
-  const precOk = robot.locked && fresh && robot.atSpeed && !robot.turretHold && Math.abs((robot.wMeas ?? robot.w) - wt) / wt < S.preciseTol && robot.feedCd <= 0 && !robot.launching.length; // (and the last ball is out of the wheel)
+  // wheel has when it gets there. Precise (LB): the stopper holds each ball until the turret's on target and twice the
+  // rapid interval has gone by (v53: it no longer waits for the wheel too, unless "Only launch when ready" is on)
   // fast (RB / Space: v1.5 fast at 0.85 transfer power, 4 balls in ~0.22 s; v1 dump) never waits for anything, moving
   // or not: the stopper's out and the column streams into the wheel the moment it's pressed. Except the deadzone (as
   // every mode): with the goal in it the turret's parked facing away, and the balls went straight out the back
@@ -4665,7 +4709,7 @@ function shooterStep(dt) {
     : robot.ai ? (solRobust(robot.sol) || !!(robot.brain && robot.brain.settle) || robot.brain && robot.brain.plant && solPlant(robot.sol, robot.brain.plant)) && (aiLevel().waitEach ? good : robot.atSpeed && fresh && !robot.turretHold) && robot.locked
     // (v47) moving (shoot-on-the-move on): the first ball of a press waits for a shot that lands too, like the rest. On
     // the move the wheel, hood and lead are all still catching up when the trigger goes, and it went long
-    : movingShot ? good && moveOk : opts.waitReady || robot.volley === 'wait' ? goodWait : !robot.burstN ? !robot.turretHold : good;
+    : movingShot ? good && moveOk : opts.waitReady ? goodWait : robot.volley === 'wait' ? robot.locked && answer && !robot.turretHold /* v1's slow fire standing still: as v1.5's, on target and paced by its interval */ : !robot.burstN ? !robot.turretHold : good;
   robot.early = robot.shooting && robot.held.length > 0 && !(robot.atSpeed && !robot.turretHold && robot.locked);
   // v1.5 transfer power: LB 0.6, RB 0.85; any other shooting (auto, the AI, Space) picks it (autoFeedPow); collecting: full.
   // Streaming: while balls are allowed up, the front one isn't stopped at the stopper, the column runs into the wheel
@@ -4690,7 +4734,7 @@ function shooterStep(dt) {
     { const tl = L.tl, wh = Math.hypot(b.wx, b.wy); b.wx *= Math.cos(tl); b.wy *= Math.cos(tl); b.wz = wh * Math.sin(tl); } // tilted spin axis: curves
   }
   if (robot.shooting && staged() && gate && robot.feedCd <= 0) {
-    const b = robot.held.shift(); robot.feedCd = robot.volley === 'fast' && CFG.robot.M.gecko ? S.fastInterval + clamp(robot.feedCd, -DT, 0) : robot.volley === 'precise' ? 2 * (CFG.robot.M.gecko ? S.fastInterval : S.feedInterval) + clamp(robot.feedCd, -DT, 0) : S.feedInterval; /* (v53) slow fire: half rapid fire's rate, a ball every 2 x its interval */ robot.burstN = (robot.burstN || 0) + 1; // (fast: the part of a step it ran over comes off the next gap, so 4 balls take 3 x fastInterval = 0.22 s, not whole steps' 0.229. v50: the burst count had ended up inside this comment in v49, so it never counted)
+    const b = robot.held.shift(); robot.feedCd = robot.volley === 'fast' && CFG.robot.M.gecko ? S.fastInterval + clamp(robot.feedCd, -DT, 0) : robot.volley === 'precise' || robot.volley === 'wait' ? 2 * (CFG.robot.M.gecko ? S.fastInterval : S.feedInterval) + clamp(robot.feedCd, -DT, 0) : S.feedInterval; /* (v53) slow fire: half rapid fire's rate, a ball every 2 x its interval */ robot.burstN = (robot.burstN || 0) + 1; // (fast: the part of a step it ran over comes off the next gap, so 4 balls take 3 x fastInterval = 0.22 s, not whole steps' 0.229. v50: the burst count had ended up inside this comment in v49, so it never counted)
     // measured burst: balls fired less than 0.5 s apart count as one burst (first ball to last)
     const bl = robot.burstLog;
     if (bl && simTime - bl.last < 0.5) { bl.n++; bl.last = simTime; } else robot.burstLog = { n: 1, t0: simTime, last: simTime };
@@ -4726,14 +4770,31 @@ function trimPower(d) { if (!CFG.robot.M.gecko) return; robot.trimTps = clamp((r
 // drive anywhere, set the flywheel and hood by hand (D-pad, or = - [ ]) and save a point (L3, or K) at the shooter's
 // distance from the raised cell's window. "Custom interpolate" then sets the flywheel and hood from the table (linear
 // between points, held at the end values past either end) and points the turret straight at the aim point, instead of
-// using the solver. One table per robot model, kept in this browser. Only for you (never the AI), and never in ranked
+// using the solver. One table per robot model and shooter type (hood or undershooter), kept in this browser. Only for you (never the AI), and never in ranked
 // runs, replays or autos (those always use the solver, so every run is judged the same way). The TeleOp after an auto is
 // your own driving, so the table applies there (tuning mode doesn't: its keys only work outside a run)
-const INTERP = { mode: 'auto', tune: false, tables: { v1: [], v15: [] }, set: null, stepTps: 25, stepLip: 0.5 };
+const INTERP = { mode: 'auto', tune: false, tables: { v1: [], v15: [], v1u: [], v15u: [] }, set: null, stepTps: 25, stepLip: 0.5 };
 try {
-  const j = JSON.parse(localStorage.getItem('biobuzzInterp') || 'null');
+  let j = JSON.parse(localStorage.getItem('biobuzzInterp2') || 'null');
+  if (!j && (j = JSON.parse(localStorage.getItem('biobuzzInterp') || 'null'))) { // tables from before the split (left as they are in the old key)
+    let u = null; try { u = JSON.parse(localStorage.getItem('biobuzzPrefs1')).build.shooter.under; } catch (e) {}
+    j = { mode: j.mode, tables: interpSplit(j.tables, typeof u === 'boolean' ? u : CFG.shooter.under), split: true };
+  }
   if (j) { INTERP.mode = j.mode === 'custom' ? 'custom' : 'auto'; for (const k of Object.keys(INTERP.tables)) if (j.tables && Array.isArray(j.tables[k])) INTERP.tables[k] = interpClean(j.tables[k]); }
+  if (j && j.split) interpStore(); // (split once: guessing again on every load could move a table to the other shooter type)
 } catch (e) {}
+// old saves held one table per robot, shared by both shooter types. The angles say which shooter a point is for: under the
+// hood's 16° only the lip gets there, past the lip's 19° only the hood does. A point both reach goes with the rest of its
+// table, or if they don't settle it, to the shooter type last used (under)
+function interpSplit(old, under) {
+  const S = CFG.shooter, lipTop = S.lipRange[1] / DEG + 0.05, hoodLow = S.hoodRange[0] / DEG - 0.05, out = {};
+  for (const k of ['v1', 'v15']) {
+    const t = interpClean(old && old[k]), lip = t.some(p => p.lip < hoodLow), hood = t.some(p => p.lip > lipTop), dflt = lip !== hood ? lip : under;
+    const isLip = p => p.lip < hoodLow || p.lip <= lipTop && dflt;
+    out[k + 'u'] = t.filter(isLip); out[k] = t.filter(p => !isLip(p));
+  }
+  return out;
+}
 // points off the field (distance past 0-210") are dropped. lim (a paste): the flywheel's top speed and the hood / lip
 // range of the robot it's for, rpm and lip clamped into what the shooter can do (lim.n counts what changed). Without lim
 // (the saved tables, read before any shooter is set up) only absurd values are cut back
@@ -4743,8 +4804,9 @@ function interpClean(a, lim) {
     .map(p => { const q = { d: +p.d, rpm: clamp(+p.rpm, L.rpm[0], L.rpm[1]), lip: clamp(+p.lip, L.lip[0], L.lip[1]) }; if (lim && (q.rpm !== +p.rpm || q.lip !== +p.lip)) lim.n++; return q; })
     .sort((p, q) => p.d - q.d);
 }
-function interpStore() { try { localStorage.setItem('biobuzzInterp', JSON.stringify({ mode: INTERP.mode, tables: INTERP.tables })); } catch (e) {} }
-const interpTable = () => INTERP.tables[CFG.robot.model] || (INTERP.tables[CFG.robot.model] = []);
+function interpStore() { try { localStorage.setItem('biobuzzInterp2', JSON.stringify({ mode: INTERP.mode, tables: INTERP.tables })); } catch (e) {} }
+const interpKey = () => CFG.robot.model + (CFG.shooter.under ? 'u' : '');
+const interpTable = () => INTERP.tables[interpKey()] || (INTERP.tables[interpKey()] = []);
 const lipToAlpha = lip => Math.PI / 2 - exitDeg(lip) * DEG; // hood / lip angle on screen -> launch angle
 const lipRangeNow = () => { const S = CFG.shooter, a = hoodShown(Math.PI / 2 - S.hoodMin), b = hoodShown(Math.PI / 2 - S.hoodMax); return [Math.min(a, b), Math.max(a, b)]; };
 const rpmTps = rpm => flyTps(rpm * Math.PI / 30); // flywheel rpm -> motor encoder ticks/s
@@ -4758,27 +4820,36 @@ function interpAt(dIn) { // distance (inches) -> { rpm, lip, w (rad/s), alpha }
   const rpm = p.rpm + (q.rpm - p.rpm) * u, lip = p.lip + (q.lip - p.lip) * u;
   return { rpm, lip, w: rpm * Math.PI / 30, alpha: lipToAlpha(lip) };
 }
+// the hood / lip angle the shooter can really be at: a fixed hood's own angle whatever was asked for, else inside its range
+const lipFit = lip => { const [lo, hi] = lipRangeNow(); return CFG.shooter.hoodFixed ? fixedDeg() : clamp(lip, lo, hi); };
 // tuning starts from the table at this distance when it's between two of its points, else from what the solver
 // would do here. After that the values stay where the driver left them as they drive around
-function tuneInit(dIn) {
+// (t0: a new robot or shooter type has no answer yet, or still the old one's: until the driver touches it, the start
+// follows the solver until the first search for this shooter is done. Every solve starts within 1/12 s and takes ~0.1 s)
+function tuneInit(dIn, t0 = simTime) {
   const t = interpTable(), c = dIn !== undefined && t.length >= 2 && dIn >= t[0].d && dIn <= t[t.length - 1].d && interpAt(dIn), s = robot.sol; // (between its points only)
   INTERP.set = c ? { rpm: c.rpm, lip: c.lip } : s && s.v ? { rpm: wheelFor(s.vTop || s.v) * 30 / Math.PI, lip: hoodShown(s.alpha) } : { rpm: flyCruise() * 30 / Math.PI, lip: lipRangeNow()[0] };
-  const [lo, hi] = lipRangeNow(); INTERP.set.lip = clamp(Math.round(INTERP.set.lip / INTERP.stepLip) * INTERP.stepLip, lo, hi);
+  INTERP.set.lip = lipFit(Math.round(INTERP.set.lip / INTERP.stepLip) * INTERP.stepLip); INTERP.set.t0 = t0;
+}
+function tuneStep(dIn) { // every physics step in tuning mode
+  const t = INTERP.set; if (!t) tuneInit(dIn);
+  else if (t.t0 !== undefined) { const t0 = Math.min(t.t0, simTime), wait = simTime - t0 < 0.25 || robot.solGen; tuneInit(dIn, t0); if (!wait) delete INTERP.set.t0; }
+  INTERP.set.lip = lipFit(INTERP.set.lip); // (the hood fixed, let go or moved with its slider while tuning)
 }
 function tunePower(dn) { // D-pad up / down: the flywheel 25 motor ticks/s at a time
   if (!INTERP.set) tuneInit(robot.ipDist && robot.ipDist / IN);
   const st = tpsFly(INTERP.stepTps) * 30 / Math.PI, top = flyFree() * 0.98 * 30 / Math.PI;
-  INTERP.set.rpm = clamp(INTERP.set.rpm + dn * st, 0, top);
+  INTERP.set.rpm = clamp(INTERP.set.rpm + dn * st, 0, top); delete INTERP.set.t0;
 }
-function tuneHood(dn) { // D-pad right / left: the hood (lip) up / down 0.5°
+function tuneHood(dn) { // D-pad right / left: the hood (lip) up / down 0.5° (a fixed one stays where its slider has it: lipFit)
   if (!INTERP.set) tuneInit(robot.ipDist && robot.ipDist / IN);
-  const [lo, hi] = lipRangeNow(); INTERP.set.lip = clamp(INTERP.set.lip + dn * INTERP.stepLip, lo, hi);
+  INTERP.set.lip = lipFit(INTERP.set.lip + dn * INTERP.stepLip); delete INTERP.set.t0;
 }
 function tuneSavePoint() { // L3 / K: save (distance, flywheel, hood); a point within 1" of an old one replaces it
   if (!INTERP.tune || run.mode || !INTERP.set || !robot.ipDist) return;
   const t = interpTable(), d = Math.round(robot.ipDist / IN * 10) / 10;
   const p = { d, rpm: Math.round(INTERP.set.rpm), lip: Math.round(INTERP.set.lip * 10) / 10 };
-  INTERP.tables[CFG.robot.model] = interpClean(t.filter(q => Math.abs(q.d - d) >= 1).concat([p]));
+  INTERP.tables[interpKey()] = interpClean(t.filter(q => Math.abs(q.d - d) >= 1).concat([p]));
   interpStore(); interpUI();
   flash(`Saved ${d.toFixed(1)}": ${Math.round(rpmTps(p.rpm))} ticks/s (${p.rpm} rpm), ${CFG.shooter.under ? 'lip' : 'hood'} ${p.lip.toFixed(1)}°`);
 }
@@ -4810,8 +4881,9 @@ addEventListener('keydown', e => {
   if (tg === 'SELECT' && e.code !== 'Tab') { e.preventDefault(); e.target.blur(); }
   if (e.code === 'Escape') {
     if (run.mode && !$('ovResult').hidden) return; // the result card has its own buttons
+    if (run.settle) { settleEnd(); return; } // the field's settling after the buzzer: straight to the result
     if (cardOpen()) { if ((run.mode === 'replay' || run.mode === 'auto' || run.mode === 'tele') && run.over) leaveRun(); else closeOverlays(); return; }
-    if (run.mode === 'tele' && !run.over) endTele(); // "Esc ends the match": the buzzer, the tally and the match card
+    if (run.mode === 'tele' && !run.over) buzzer(endTele); // "Esc ends the match": the buzzer, the tally and the match card
     else if (run.mode) leaveRun(runStopMsg());
     return;
   }
@@ -4858,7 +4930,7 @@ addEventListener('blur', releaseKeys);
 // Q / X: turret tracking off (the turret parks in the middle of its travel, facing back with the default deadzone, and you aim with the chassis) or back on
 function toggleTracking() { opts.turretManual = !opts.turretManual; flash(opts.turretManual ? `Turret tracking off: turret faces ${turretCen() ? 'back' : 'forward'}` : 'Turret tracking on'); }
 function switchAlliance() { alliance = alliance === 'blue' ? 'red' : 'blue'; resetField(); flash(`Now driving ${alliance}`); if (!$('ovAuto').hidden) openAuto(); } // (the side panel's button, with the Auto card up: show it there too)
-document.getElementById('bReset').onclick = e => { e.currentTarget.blur(); resetField(); flash('Field reset'); };
+document.getElementById('bReset').onclick = e => { e.currentTarget.blur(); if (!$('ovResult').hidden || run.settle && run.mode === 'ranked') return; /* (a finished ranked run, or one settling after the buzzer: its card has its own buttons, as with Esc) */ resetField(); flash('Field reset'); };
 document.getElementById('bAlliance').onclick = e => { e.currentTarget.blur(); switchAlliance(); };
 // drivetrain sliders (blur after use so Space / arrows go back to driving)
 for (const [id, key, fmt] of [['sRpm', 'rpm', v => `${v} RPM`], ['sLb', 'weightLb', v => `${v} lb`]]) {
@@ -4917,19 +4989,21 @@ const crShow = () => {
   crBox.disabled = CFG.shooter.under; document.getElementById('lCRBox').classList.toggle('off', CFG.shooter.under);
 };
 crBox.checked = CFG.shooter.counterRoller; crSl.value = CFG.shooter.crRemove * 100; underBox.checked = CFG.shooter.under; crShow();
-underBox.addEventListener('change', () => { CFG.shooter.under = underBox.checked; applyShooterSpecs(); crShow(); fixedShow(); underBox.blur(); });
+underBox.addEventListener('change', () => { CFG.shooter.under = underBox.checked; applyShooterSpecs(); crShow(); fixedShow(); interpSync(); underBox.blur(); });
 // fixed hood: on/off and its angle (one stored for each shooter type; the slider shows the one in use)
 const fixedBox = document.getElementById('cFixed'), fixedSl = document.getElementById('sFixed');
 function fixedShow() {
   const S = CFG.shooter, on = S.hoodFixed, deg = fixedDeg();
-  fixedSl.min = S.under ? 0 : 6; fixedSl.max = S.under ? 17 : 44; fixedSl.value = deg;
+  fixedSl.min = S.under ? 0 : 6; fixedSl.max = S.under ? 19 : 44; fixedSl.value = deg;
   document.querySelector('#lFixed span').textContent = S.under ? 'Fixed lip angle' : 'Fixed hood angle';
   document.getElementById('vFixed').textContent = `${deg}° from vertical (${Math.round(90 - exitDeg(deg))}° launch)`;
   document.getElementById('lFixed').classList.toggle('off', !on); fixedSl.disabled = !on;
 }
+// (v1's belt depends on whether the hood is fixed: chooseBelt now, as setBuild does, or a ranked run would replay on another belt)
+const fixedApply = () => { applyShooterSpecs(); fixedShow(); interpUI(); };
 fixedBox.checked = CFG.shooter.hoodFixed; fixedShow();
-fixedBox.addEventListener('change', () => { CFG.shooter.hoodFixed = fixedBox.checked; fixedShow(); fixedBox.blur(); });
-fixedSl.addEventListener('input', () => { CFG.shooter[CFG.shooter.under ? 'fixedUnder' : 'fixedOver'] = +fixedSl.value; fixedShow(); });
+fixedBox.addEventListener('change', () => { CFG.shooter.hoodFixed = fixedBox.checked; fixedApply(); fixedBox.blur(); });
+fixedSl.addEventListener('input', () => { CFG.shooter[CFG.shooter.under ? 'fixedUnder' : 'fixedOver'] = +fixedSl.value; fixedShow(); interpUI(); });
 fixedSl.addEventListener('change', () => fixedSl.blur());
 crBox.addEventListener('change', () => { CFG.shooter.counterRoller = crBox.checked; applyShooterSpecs(); crShow(); crBox.blur(); });
 crSl.addEventListener('input', () => { CFG.shooter.crRemove = crSl.value / 100; applyShooterSpecs(); crShow(); });
@@ -4964,15 +5038,24 @@ const liftBox = document.getElementById('cLift');
 liftBox.checked = opts.autoLift;
 liftBox.addEventListener('change', () => { opts.autoLift = liftBox.checked; liftBox.blur(); });
 
+// any connected controller; standard-mapped ones (Xbox, PS4/PS5, Logitech in X mode, most in Chrome / Edge) first
+function findPad() {
+  const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(g => g && g.connected) : [];
+  return pads.find(g => g.mapping === 'standard') || pads[0] || null;
+}
+// while the controller isn't driving (a replay, an auto, after the buzzer): Back still changes the 3D camera, as G does
+function padView() {
+  const p = findPad(), b = p && p.buttons[8], dn = !!b && (b.pressed || b.value > 0.3);
+  if (dn && !padPrev[8] && !cardOpen() && window.V3 && V3.on) V3.nextCam();
+  padPrev[8] = dn;
+}
 function readInput() {
   let ix = 0, iy = 0, turn = 0;
   if (keys.has('KeyW') || keys.has('ArrowUp')) iy += 1; if (keys.has('KeyS') || keys.has('ArrowDown')) iy -= 1;
   if (keys.has('KeyD')) ix += 1; if (keys.has('KeyA')) ix -= 1;
   if (keys.has('ArrowLeft') || keys.has('KeyJ')) turn += 1; if (keys.has('ArrowRight') || keys.has('KeyL')) turn -= 1;
   let shoot = keys.has('Space'), out = keys.has('KeyZ'), padIntake = false; // (Shift holds the intake on, E toggles it: see keydown / keyup)
-  // any connected controller; standard-mapped ones (Xbox, PS4/PS5, Logitech in X mode, most in Chrome / Edge) first
-  const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(g => g && g.connected) : [];
-  const pad = pads.find(g => g.mapping === 'standard') || pads[0] || null, gp = cardOpen() ? null : pad; // (a card is up: the controller is let go of)
+  const pad = findPad(), gp = cardOpen() ? null : pad; // (a card is up: the controller is let go of)
   if (!gp && robot.lbHold) { robot.lbHold = false; if (['wait', 'precise', 'fast'].includes(robot.volley)) robot.volley = null; } // controller unplugged (or a card opened) mid-hold
   if (!gp) {
     // LT held: the intake it started stops (one E had on already stays on; a held Shift takes it over)
@@ -5148,19 +5231,20 @@ function aiAvoid(f, vx, vy) {
   for (const o of bots) {
     if (o === robot) continue;
     const ally = o.alliance === alliance;
-    if (!ally && !(S.avoidFoes && !holding)) continue;
+    if (B.mode === 'park' && (o.body.getLinearVelocity().length() < 0.3 || ally && B.parkAt && Math.hypot(B.parkAt[0] - f.x, B.parkAt[1] - f.y) < 36 * IN)) continue; // (its way there already goes round one that's standing still; parking side by side: aiPark keeps them apart)
+    if (!ally && !((S.avoidFoes || B.mode === 'park') && !holding)) continue;
     const p = o.body.getPosition(), a = o.body.getAngle(), armOut = o.ramp > 0 || !!o.flowerLink;
     const reach = armOut ? R.size / 2 + CFG.ramp.start + CFG.ramp.length : 0, ex = Math.cos(a) * reach, ey = Math.sin(a) * reach;
     const t = reach ? clamp(((f.x - p.x) * ex + (f.y - p.y) * ey) / (reach * reach), 0, 1) : 0;
     const dx = f.x - (p.x + ex * t), dy = f.y - (p.y + ey * t), d = Math.hypot(dx, dy) || 1e-6;
     // two square frames can touch corner to corner ~1.41 frame widths apart, centre to centre: room on top of that
-    const room = 1.42 * R.size + (armOut ? 10 : ally ? 7 : 4) * IN;
+    const room = (B.mode === 'park' && !ally ? 1.15 : 1.42) * R.size + (armOut ? 10 : ally ? 7 : 4) * IN; // (off to park: it goes by opponents closer)
     if (d >= room) continue;
     // closing speed counts its motion too (it may be the one driving this way)
     const ov = o.body.getLinearVelocity(), ux = dx / d, uy = dy / d, k = clamp((room - d) / (room - R.size), 0, 1), toward = -((vx - ov.x) * ux + (vy - ov.y) * uy);
     if (toward > 0) { // heading into it: take that part off and turn it into sliding past (to whichever side it was already going)
       // (just after a stand-off, both pass on the same hand, so they go round each other instead of mirroring each other's dodge)
-      const tx = -uy, ty = ux, sd = B.passT > simTime ? 1 : Math.sign(vx * tx + vy * ty) || (bots.indexOf(robot) & 1 ? 1 : -1);
+      const tx = -uy, ty = ux, sd = B.passT > simTime || B.mode === 'park' && !ally && o.brain && o.brain.mode === 'park' && o.brain.parkGo && vx * o.brain.parkGo[0] + vy * o.brain.parkGo[1] < 0.5 * Math.hypot(vx, vy) ? 1 : Math.sign(vx * tx + vy * ty) || (bots.indexOf(robot) & 1 ? 1 : -1);
       vx += ux * toward * k + tx * sd * toward * k; vy += uy * toward * k + ty * sd * toward * k;
     }
     vx += ux * vFree * 0.35 * k * k; vy += uy * vFree * 0.35 * k * k; // and ease away when close
@@ -5171,15 +5255,18 @@ function aiAvoid(f, vx, vy) {
 // opt.travel (v58): drive each leg facing along it, forwards or backwards (whichever is less turning, with a little
 // hysteresis so it doesn't flip), the way a mecanum robot is fastest: no strafing across the field. `heading` is only
 // taken up within opt.blend of the final point; inside opt.hold it keeps the heading it has (no turning while it brakes).
-// opt.fix(h) adjusts the heading it ends up with (the shooter: keep the hive out of the turret's deadzone)
+// opt.fix(h) adjusts the heading it ends up with (the shooter: keep the hive out of the turret's deadzone).
+// opt.straight: straight there, the way round things is worked out already (parkWay); opt.vEnd: the share of its speed it
+// gets there at (it's a corner), instead of stopping on it
 function aiDrive(tx, ty, heading, maxFrac = 1, opt = null) {
   const f = robotFrame(), R = CFG.robot, vFree = R.derived.vFree;
-  const [wx, wy] = aiRoute(f.x, f.y, tx, ty), final = wx === tx && wy === ty;
+  const [wx, wy] = opt && opt.straight ? [tx, ty] : aiRoute(f.x, f.y, tx, ty), final = wx === tx && wy === ty;
   const dx = wx - f.x, dy = wy - f.y, d = Math.hypot(dx, dy);
   const L = robot.ai ? aiLevel() : {};
   if (robot.ai) maxFrac *= L.speed;
   const dec = robot.ai ? L.decel : 3.5; // how late it brakes for its stop
-  const v = Math.min(maxFrac * vFree, final ? Math.min(Math.sqrt(2 * dec * d), (L.kP || 4) * d) : vFree);
+  const vE = (opt && opt.vEnd || 0) * maxFrac * vFree;
+  const v = Math.min(maxFrac * vFree, final ? Math.min(Math.sqrt(vE * vE + 2 * dec * d), Math.max(vE, (L.kP || 4) * d)) : vFree);
   let vx = d > 1e-4 ? dx / d * v : 0, vy = d > 1e-4 ? dy / d * v : 0;
   if (robot.ai) { [vx, vy] = aiAvoid(f, vx, vy); const n = Math.hypot(vx, vy), cap = maxFrac * vFree; if (n > cap) { vx *= cap / n; vy *= cap / n; } }
   if (opt && opt.travel) { const B = robot.brain, dF = Math.hypot(tx - f.x, ty - f.y);
@@ -5228,23 +5315,24 @@ function aiRam(tx, ty) {
   const f = robotFrame(), dx = tx - f.x, dy = ty - f.y, d = Math.hypot(dx, dy) || 1, he = wrap(Math.atan2(dy, dx) - f.a), k = aiLevel().speed;
   robot.cmd = { fx: (f.c * dx + f.s * dy) / d * k, fy: (-f.s * dx + f.c * dy) / d * k, turn: clamp(he * 2.2, -0.6, 0.6) };
 }
-// get clear of you: peel off sideways (a robot pushing straight can't follow that), or slide along a wall if pinned on one
+// get clear of a robot: the shortest way to anywhere 2 ft from it (parkMap: round the robots, the walls, the flowers and
+// the A-frame), out of the way of its push if it's pushing (going straight back, it just follows), and on the side it was going
+// to go anyway (a ball, its shooting spot), so it doesn't come straight back into the same jam. It keeps the place it
+// picked unless another is a good deal nearer. If it hasn't got anywhere in 0.6 s it tries somewhere else
 function aiPeel(B, f, pp) {
-  const dx = pp.x - f.x, dy = pp.y - f.y, dP = Math.hypot(dx, dy) || 1, ax = -dx / dP, ay = -dy / dP;
-  if (!B.side) { // the side with more room
-    B.side = rand() < 0.5 ? 1 : -1;
-    const px = f.x - B.side * ay * 20 * IN, py = f.y + B.side * ax * 20 * IN;
-    if (Math.abs(px) > HALF - 10 * IN || Math.abs(py) > HALF - 10 * IN) B.side = -B.side;
-  }
-  let vx = ax * 0.6 - B.side * ay, vy = ay * 0.6 + B.side * ax;
-  const gapX = HALF - Math.abs(f.x), gapY = HALF - Math.abs(f.y);
-  if (Math.min(gapX, gapY) < f.hx + 6 * IN) { // pinned on a wall: slide along it and off it
-    const wx = gapX < gapY ? -Math.sign(f.x) : 0, wy = gapX < gapY ? 0 : -Math.sign(f.y); // into the field
-    const tx = -wy, ty = wx, ts = Math.sign(tx * (f.x - pp.x) + ty * (f.y - pp.y)) || B.side;
-    vx = tx * ts + wx * 0.5; vy = ty * ts + wy * 0.5;
-  }
-  const n = Math.hypot(vx, vy);
-  robot.cmd = { fx: (f.c * vx + f.s * vy) / n, fy: (-f.s * vx + f.c * vy) / n, turn: 0 };
+  const now = simTime; if (!B.side) { B.side = 1; B.peelTo = null; B.peelBan = null; B.peelT = 0; B.peelAt = [f.x, f.y, now]; }
+  if (Math.hypot(f.x - B.peelAt[0], f.y - B.peelAt[1]) > 2 * IN) B.peelAt = [f.x, f.y, now];
+  else if (now - B.peelAt[2] > 0.6) { B.peelBan = B.peelTo; B.peelTo = null; B.peelT = 0; B.peelAt = [f.x, f.y, now]; }
+  if (now >= B.peelT) { B.peelT = now + 0.1; parkMap(f);
+    const o = bots.reduce((a, q) => q !== robot && (!a || Math.hypot(q.body.getPosition().x - pp.x, q.body.getPosition().y - pp.y) < Math.hypot(a.body.getPosition().x - pp.x, a.body.getPosition().y - pp.y)) ? q : a, null);
+    const a = o.body.getAngle(), gx = Math.cos(a) * o.cmd.fx - Math.sin(a) * o.cmd.fy, gy = Math.sin(a) * o.cmd.fx + Math.cos(a) * o.cmd.fy, push = Math.hypot(gx, gy), D = CFG.robot.size + PIN_CLEAR + 2 * IN;
+    const W = B.resume === 'shoot' || B.mode === 'shoot' ? B.spotXY : B.resume === 'park' ? B.parkAt : B.target && [B.target.x, B.target.y]; let best = Infinity, to = -1;
+    for (let n = 0; n < 1681; n++) { const [x, y] = parkXY(n), dx = x - pp.x, dy = y - pp.y, d = Math.hypot(dx, dy); if (d < D || d > D + 12 * IN || parkGrid.k[n] > 3) continue;
+      const c = parkGrid.c[n] + (W ? 0.5 * Math.hypot(W[0] - x, W[1] - y) : 0) + (push > 0.2 ? 30 * IN * Math.max(0, (dx * gx + dy * gy) / (d * push)) : 0) - (B.peelTo && Math.hypot(x - B.peelTo[0], y - B.peelTo[1]) < 8 * IN ? 8 * IN : 0) + (B.peelBan && Math.hypot(x - B.peelBan[0], y - B.peelBan[1]) < 24 * IN ? 60 * IN : 0);
+      if (c < best) { best = c; to = n; } }
+    if (to >= 0) { B.peelTo = parkXY(to); B.peelVia = parkWay(f, B.peelTo)[0]; } else B.peelVia = B.peelTo = [2 * f.x - pp.x, 2 * f.y - pp.y]; }
+  const [x, y] = B.peelVia, d = Math.hypot(x - f.x, y - f.y) || 1, vx = (x - f.x) / d, vy = (y - f.y) / d;
+  robot.cmd = { fx: f.c * vx + f.s * vy, fy: -f.s * vx + f.c * vy, turn: 0 };
 }
 // how much an opponent robot is worth defending right now: loaded and close counts most
 function foeThreat(o, f, L) {
@@ -5258,6 +5346,114 @@ function foeActive(B, o, now) {
   const A = B.act || (B.act = new Map()), a = A.get(o) || { t: now, fired: o.stats.fired }, v = o.body.getLinearVelocity();
   if ((Math.hypot(v.x, v.y) > 0.1 && Math.hypot(o.cmd.fx, o.cmd.fy) > 0.1) || o.stats.fired !== a.fired) { a.t = now; a.fired = o.stats.fired; }
   A.set(o, a); return clamp(1 - (now - a.t - 2) / 4, 0.25, 1);
+}
+// ---- parking: near the end of a timed TeleOp every AI drives to its own loading zone and stays there: that's the
+// park the end tally scores (inZone: any of the robot over the zone). It leaves as late as it safely can: the drive there
+// from where it is, round whoever's sitting in the way, at its level's speed, plus a margin
+const PARK = { inset: 6 * IN, side: 2.5 * IN, clear: 0.4 * IN, over: 1.5 * IN, speed: 0.3, margin: 1.9, traffic: 0.8, volley: 0.6, shoot: 4.5 };
+const teleLeft = () => run.mode === 'tele' && !run.over ? (TELE_STEPS - run.step) * DT : Infinity;
+// the way there: a search over a 3" grid of where its centre can be (it drives square to the walls), out from where it is:
+// how far everywhere is, going round the A-frame's bars, the flowers and the other robots. Tight gaps count as longer, and
+// through something solid (a robot blocking the only way in) as very long, so there's always an answer. Worked out in its
+// own alliance's frame (red's turned half a turn), so both sides plan alike. The answer is in parkGrid until the next call
+const parkGrid = { n: 41, d: 3 * IN, k: new Float64Array(1681), c: new Float64Array(1681), from: new Int16Array(1681), q: new Int16Array(1682), inq: new Uint8Array(1681), base: null, h: 0, s: 1 };
+const parkCell = (x, y) => { const M = parkGrid, i = v => clamp(Math.round(M.s * v / M.d) + 20, 0, 40); return i(x) * 41 + i(y); };
+const parkXY = i => [parkGrid.s * (Math.floor(i / 41) - 20) * parkGrid.d, parkGrid.s * (i % 41 - 20) * parkGrid.d];
+const PARK_SOLID = 20, parkRoom = sep => sep < 1 * IN ? PARK_SOLID : sep < 4 * IN ? 1 + (4 * IN - sep) / (3 * IN) : 1; // (how much longer a cell counts with this much room round the robot)
+function parkMap(f) {
+  const M = parkGrid, h = CFG.robot.size / 2, B = robot.brain; M.s = alliance === 'blue' ? 1 : -1;
+  if (M.h !== h) { M.h = h; M.base = new Float64Array(1681); // what never moves
+    const rects = [...FLOWERS_IN, ...AFRAME_IN];
+    for (let i = 0; i < 1681; i++) { const x = (Math.floor(i / 41) - 20) * M.d, y = (i % 41 - 20) * M.d; let sep = Infinity;
+      for (const r of rects) sep = Math.min(sep, Math.max(r.x0 * IN - x, x - r.x1 * IN, r.y0 * IN - y, y - r.y1 * IN) - h);
+      M.base[i] = parkRoom(sep) * (Math.abs(x) < 15 * IN && Math.abs(y) < 30 * IN ? 1.5 : 1); } } // (the lane under the hives: only if it's a good deal shorter, pollen collects there)
+  M.k.set(M.base);
+  for (const o of bots) { if (o === robot) continue; // the other robots: where they are, and a bit ahead of the ones on the move
+    const p = o.body.getPosition(), v = o.body.getLinearVelocity(), a = o.body.getAngle(), c = Math.cos(a), sn = Math.sin(a), e = h + h * (Math.abs(c) + Math.abs(sn)), moving = v.length() > 0.3;
+    const tl = moving ? Math.min(0.6, Math.hypot(p.x - f.x, p.y - f.y) / (2 * CFG.robot.derived.vFree)) : 0, px = p.x + v.x * tl, py = p.y + v.y * tl, more = B.pinHold === o ? 4 * IN : 0, far = Math.hypot(p.x - f.x, p.y - f.y) > 32 * IN;
+    const R = e + 6 * IN + more, i0 = parkCell(px - M.s * R, py - M.s * R), i1 = parkCell(px + M.s * R, py + M.s * R);
+    for (let i = Math.floor(i0 / 41); i <= Math.floor(i1 / 41); i++) for (let j = i0 % 41; j <= i1 % 41; j++) { const n = i * 41 + j, [x, y] = parkXY(n), dx = x - px, dy = y - py;
+      const k = parkRoom(Math.max(Math.abs(dx), Math.abs(dy), Math.abs(c * dx + sn * dy), Math.abs(-sn * dx + c * dy)) - e - more); if (k > M.k[n]) M.k[n] = moving ? Math.min(k, far ? 2.5 : 6) : k; } } // (one on the move further off will have gone somewhere else by then: no reason to go the other way round the field)
+  M.c.fill(Infinity); M.inq.fill(0); let a = 0, b = 0; const s0 = parkCell(f.x, f.y), D = M.d, Q = M.q, L = Q.length;
+  M.c[s0] = 0; M.from[s0] = -1; Q[b++] = s0;
+  while (a !== b) { const n = Q[a]; a = (a + 1) % L; M.inq[n] = 0; const i = Math.floor(n / 41), j = n % 41;
+    for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) { if (!di && !dj || i + di < 0 || i + di > 40 || j + dj < 0 || j + dj > 40) continue;
+      const m = n + di * 41 + dj, c = M.c[n] + D * (di && dj ? Math.SQRT2 : 1) * (M.k[n] + M.k[m]) / 2;
+      if (c < M.c[m] - 1e-9) { M.c[m] = c; M.from[m] = n; if (!M.inq[m]) { M.inq[m] = 1; Q[b] = m; b = (b + 1) % L; } } } }
+}
+// straight from one point to another without going any closer to something than parkRoom's inch
+function parkSees(x0, y0, x1, y1) {
+  const M = parkGrid, L = Math.hypot(x1 - x0, y1 - y0), n = Math.ceil(L / (1.5 * IN)); let out = false; // (starting right up against something: it only has to get out of there)
+  for (let i = 0; i <= n; i++) { const u = i / (n || 1), k = M.k[parkCell(x0 + (x1 - x0) * u, y0 + (y1 - y0) * u)] >= 6; if (k && (out || u * L > 8 * IN)) return false; if (!k) out = true; }
+  return true;
+}
+// the way to a point from the last parkMap: the furthest corner of it that it can drive straight to, and the one after that
+function parkWay(f, to) {
+  const P = [to]; for (let n = parkCell(...to); n >= 0; n = parkGrid.from[n]) P.push(parkXY(n));
+  const next = (x, y, m) => { let i = 0; while (i < m && !parkSees(x, y, ...P[i])) i++; return i; };
+  const i = next(f.x, f.y, Math.max(0, P.length - 3)); return i ? [P[i], P[next(...P[i], i - 1)]] : [to];
+}
+// where it parks: ~8" deep in the zone, short of the wall (nectar lying there isn't squashed into it), or only just in it if
+// that's all there is. With a partner each takes an end, side by side; anyone already sitting there, or you on your way in,
+// is worked round. Goes by the way there (parkMap, just worked out)
+function parkSpot(f) {
+  const z = LOADING_IN[alliance], s = alliance === 'blue' ? 1 : -1, h = CFG.robot.size / 2, x0 = s * (HALF - h - PARK.inset), x1 = s * (Math.min(Math.abs(z[0]), Math.abs(z[2])) * IN - h + PARK.over), ym = (z[1] + z[3]) / 2 * IN, hy = (z[3] - z[1]) / 2 * IN;
+  const mate = bots.find(o => o !== robot && o.alliance === alliance), boxes = [], B = robot.brain;
+  for (const o of bots) { if (o === robot) continue;
+    const p = o.body.getPosition(), v = o.body.getLinearVelocity(), a = o.body.getAngle(), e = (Math.abs(Math.cos(a)) + Math.abs(Math.sin(a))) * h;
+    if (o === mate && o.ai && !(o.brain && o.brain.parked)) { const q = o.brain && o.brain.mode === 'park' && o.brain.parkAt; if (q && Math.hypot(q[0] - p.x, q[1] - p.y) < Math.hypot(q[0] - f.x, q[1] - f.y)) boxes.push([...q, h, 100]); continue; } // (an AI partner on the move: shared out below, and a place it's nearer to is its)
+    if (o === mate && !o.ai || v.length() < 0.3) { boxes.push([p.x, p.y, e, 100]); if (o === mate && !o.ai) boxes.push([p.x + 0.6 * v.x, p.y + 0.6 * v.y, e, 100]); } }
+  let best = null, bc = Infinity;
+  const tryAt = (off, extra, x = x0) => { const y = ym + off; let c = parkGrid.c[parkCell(x, y)] + extra;
+    if (B.mode === 'park' && B.parkAt && Math.hypot(x - B.parkAt[0], y - B.parkAt[1]) < 2 * IN) c -= 8 * IN; // (it doesn't change its mind for nothing)
+    for (const [bx, by, e, w] of boxes) { const d = h + e + PARK.clear - Math.max(Math.abs(x - bx), Math.abs(y - by)); if (d > 0) c += w + 10 * d; else if (d > -1.5 * IN) c += 8 * (d + 1.5 * IN); } // (a bit of room if there is any)
+    if (c < bc) { bc = c; best = [x, y]; } };
+  // two AIs share the ends out so they don't have to cross (least total distance squared: the one in front goes to the far
+  // end); once the partner has picked, it takes nearly a foot's difference to change it
+  const mp = mate && mate.ai && mate.body.getPosition(), sq = (p, q) => (x0 - p.x) ** 2 + (ym + q * (h + PARK.side) - p.y) ** 2, mk = mp && mate.brain && mate.brain.mode === 'park' && mate.brain.parkAt;
+  let end = 0; if (mp) { const c = sq(f, -1) + sq(mp, 1) - sq(f, 1) - sq(mp, -1), own = mk ? Math.sign(ym - mk[1]) : 0; // (c < 0: this one to the - end)
+    end = own && Math.abs(c) < 0.35 ? own : c < 0 || c === 0 && bots.indexOf(robot) < bots.indexOf(mate) ? -1 : 1; }
+  if (mate) for (const q of [-1, 1]) tryAt(q * (h + PARK.side), end && q !== end ? 60 * IN : 0); else tryAt(clamp(f.y - ym, -0.6 * hy, 0.6 * hy), 0);
+  for (let o = -(hy + h - PARK.over); o <= hy + h - PARK.over; o += 1 * IN) { const k = (mp ? 40 : 20) * IN + 0.5 * Math.abs(o); tryAt(o, k); tryAt(o, k + 15 * IN, x1); }
+  return best;
+}
+// how long the drive there takes: [seconds, where to]. Going round whoever's sitting in the way is in it already
+function parkTime(f) {
+  parkMap(f); const q = parkSpot(f), go = Math.min(parkGrid.c[parkCell(q[0], q[1])], 6); let n = 0; // (each robot on the move about where it has to go is a hold-up)
+  const w = aiRoute(f.x, f.y, q[0], q[1]), seg = [[f.x, f.y, w], [w[0], w[1], aiRoute(w[0], w[1], q[0], q[1])]];
+  for (const o of bots) if (o !== robot) { const p = o.body.getPosition(); if (o.body.getLinearVelocity().length() < 0.3 && !botsTouching(robot, o)) continue;
+    if (seg.some(([x0, y0, e]) => { const ex = e[0] - x0, ey = e[1] - y0, k = clamp(((p.x - x0) * ex + (p.y - y0) * ey) / (ex * ex + ey * ey || 1e-9), 0, 1); return Math.hypot(x0 + ex * k - p.x, y0 + ey * k - p.y) < 24 * IN; })) n++; }
+  return n * PARK.traffic + go / ((0.25 + PARK.speed * aiLevel().speed) * CFG.robot.derived.vFree) + PARK.margin + 1 - aiLevel().speed + (robot.ramp > 0.05 ? 0.6 : 0);
+}
+function aiPark(B, f, now, sp, dt) {
+  const others = bots.filter(o => o !== robot);
+  robot.intakeOn = false; robot.rampTarget = 0;
+  // still loaded: any clean shot it happens to have on the way, or from where it's parked, is free
+  robot.shooting = robot.held.length > 0 && robot.locked && solRobust(robot.sol) && sp < (aiLevel().moveShots && opts.moveComp ? 0.8 : 0.15);
+  if (now >= (B.parkT || 0) && !B.parked) { B.parkT = now + 0.1; parkMap(f); B.parkAt = parkSpot(f); // (its pick, and the way there)
+    B.parkVia = parkWay(f, B.parkAt); }
+  const [qx, qy] = B.parkAt, d = Math.hypot(qx - f.x, qy - f.y);
+  // out of a flower first: straight back while the arm comes up
+  if (robot.ramp > 0.3 && now - B.since < 0.8) { robot.cmd = { fx: -0.6, fy: 0, turn: 0 }; return; }
+  if (B.parked && d > 5 * IN) B.parked = false; // (shoved off it)
+  if (B.parked || d < 1.5 * IN) { B.parked = true; robot.cmd = { fx: 0, fy: 0, turn: 0 }; return; }
+  // held up: back off and to its right, then come again (the other side the next time)
+  // (no 4" of headway in 0.7 s, or stopped dead for 0.4 s: two robots giving way to each other keep shuffling, never quite still)
+  B.stall = sp < 0.12 ? (B.stall || 0) + dt : 0;
+  if (B.stall > 0.3 && inZone(robot, LOADING_IN[alliance].map((v, i) => v + (i < 2 ? 1 : -1)))) { B.parked = true; B.parkAt = [f.x, f.y]; robot.cmd = { fx: 0, fy: 0, turn: 0 }; return; } // (held up a bit short of its place, but in the zone: that counts, stay)
+  if (!B.parkM || d < 6 * IN || Math.hypot(f.x - B.parkM[0], f.y - B.parkM[1]) > 4 * IN) B.parkM = [f.x, f.y, now];
+  if (B.stall > 0.4 || now - B.parkM[2] > 0.7) { B.stall = 0; B.parkM = [f.x, f.y, now + 0.35]; B.unstickUntil = now + 0.35; B.unstickDir = B.parkGo && B.unstickDir ? -B.unstickDir : 1; }
+  if (B.unstickUntil > now && B.parkGo) { const [gx, gy] = B.parkGo, k = B.unstickDir, vx = -0.5 * gx + 0.8 * k * gy, vy = -0.5 * gy - 0.8 * k * gx; robot.cmd = { fx: f.c * vx + f.s * vy, fy: -f.s * vx + f.c * vy, turn: 0 }; return; }
+  const [w, w2] = B.parkVia, gd = Math.hypot(w[0] - f.x, w[1] - f.y) || 1, go = B.parkGo = [(w[0] - f.x) / gd, (w[1] - f.y) / gd]; // (which way it's going)
+  // how fast it can take the corner: slower the sharper it bends
+  const bend = w2 ? Math.abs(wrap(Math.atan2(w2[1] - w[1], w2[0] - w[0]) - Math.atan2(go[1], go[0]))) : 0;
+  // (square to the walls, whichever way round is nearest: no time lost turning to face along the way)
+  aiDrive(w[0], w[1], Math.round(f.a / (Math.PI / 2)) * Math.PI / 2, 1, { straight: true, vEnd: w2 ? clamp(1 - 0.65 * bend / (Math.PI / 2), 0.2, 1) : 0 });
+  // never into a robot that's in the way (a push is lost time, and on an opponent it's a pin): that part of the drive is dropped
+  const c = robot.cmd; let vx = f.c * c.fx - f.s * c.fy, vy = f.s * c.fx + f.c * c.fy;
+  for (const o of others) { if (!botsTouching(robot, o)) continue;
+    const p = o.body.getPosition(), dx = p.x - f.x, dy = p.y - f.y, x = Math.abs(dx) > Math.abs(dy); if (x && vx * dx > 0) vx = 0; if (!x && vy * dy > 0) vy = 0; }
+  c.fx = f.c * vx + f.s * vy; c.fy = -f.s * vx + f.c * vy;
 }
 // returns true when defence (or letting go of a pin) is driving the robot this frame
 function aiDefense(B, f, now, sp, set, dt) {
@@ -5275,23 +5471,24 @@ function aiDefense(B, f, now, sp, set, dt) {
   // pin count: pressing on you (driving toward you) while you're touching and can't move, in any mode, in real seconds.
   // It goes by what's happening on the field, not by which way you're trying to go: a robot sliding off along a wall (or
   // a second robot shoving back) still has a push toward this one, and two robots leaning on each other both count. It
-  // resets once the robots are 2 ft apart, or when it lets go (the pin hold then keeps it off you until they've been apart).
+  // resets once the robots are 2 ft apart, not when it lets go (the pin hold then keeps it off you until they've been apart).
   // Each opponent has its own count and its own 2 ft: B.foe can change to the other one while it's still on the first
   const c0 = robot.cmd, cwx0 = f.c * c0.fx - f.s * c0.fy, cwy0 = f.s * c0.fx + f.c * c0.fy;
   const pins = B.pins || (B.pins = new Map()); let pinned = null;
   for (const o of foes) {
     const p = o.body.getPosition(), v = o.body.getLinearVelocity(), ox = p.x - f.x, oy = p.y - f.y, d = Math.hypot(ox, oy) || 1;
-    if (d - CFG.robot.size > PIN_CLEAR) { pins.set(o, 0); if (B.pinHold === o) B.pinHold = null; }
-    else if (Math.hypot(v.x, v.y) < 0.25 && (cwx0 * ox + cwy0 * oy) / d > 0.2 && botsTouching(robot, o)) pins.set(o, (pins.get(o) || 0) + dt);
-    if ((pins.get(o) || 0) > PIN_RELEASE) pinned = o;
+    if (d - CFG.robot.size > PIN_CLEAR) { pins.set(o, 0); if (B.pinHold === o) B.pinHold = null; continue; }
+    if (!(Math.hypot(v.x, v.y) < 0.25 && (cwx0 * ox + cwy0 * oy) / d > 0.2 && botsTouching(robot, o))) continue;
+    pins.set(o, (pins.get(o) || 0) + dt); if (pins.get(o) > PIN_RELEASE) pinned = o; // (let go of once already and still within 2 ft: pressing on it again lets go again at once)
   }
   if (B.pinHold && !foes.includes(B.pinHold)) B.pinHold = null;
-  if (B.mode !== 'release' && pinned) { B.resume = B.mode === 'defend' ? B.resume : B.mode; B.mode = 'release'; B.since = now; B.side = 0; B.pinHold = B.peelFrom = pinned; pins.set(pinned, 0); return aiDefense(B, f, now, sp, set, dt); }
+  if (B.mode !== 'release' && pinned) { B.resume = B.mode === 'defend' ? B.resume : B.mode; B.mode = 'release'; B.since = now; B.side = 0; B.pinHold = B.peelFrom = pinned; return aiDefense(B, f, now, sp, set, dt); }
   if (B.mode === 'release') {
-    if (apart < PIN_CLEAR && now - B.since < 3) { aiPeel(B, f, pp); robot.shooting = false; return true; }
+    if (apart < PIN_CLEAR && now - B.since < (B.resume === 'park' ? 0.8 : 3)) { aiPeel(B, f, pp); robot.shooting = false; return true; }
     B.side = 0; B.peelFrom = null; const r = B.resume || 'collect'; B.mode = null; set(r); B.nextDecide = now + L.think; return false;
   }
   if (B.mode === 'flower' && B.phase === 'push') return false; // don't abandon a flower mid-grab
+  if (B.mode === 'park') return false; // (nor on its way to park)
   if (B.mode === 'reloc' && B.phase && B.nearT != null) return false; // nor a relocalize once it's at the wall (it's a few seconds, 6 at most)
   // a defence stint on one robot is capped (longer the more aggressive the style), then that robot is left alone for a
   // while: two AIs can't spend the match leaning on each other
@@ -5336,7 +5533,16 @@ function aiThink() {
   // the sim time since it last thought: its timers count real seconds whatever the frame rate (it thinks once a frame)
   const dt = clamp(now - (B.thinkT ?? now), 0, 0.1); B.thinkT = now;
   const sp = Math.hypot(robot.body.getLinearVelocity().x, robot.body.getLinearVelocity().y), cm = Math.hypot(robot.cmd.fx, robot.cmd.fy);
+  // the end of a timed TeleOp: off to park, whatever it was doing, once the drive there needs what's left (a volley under
+  // way gets a little of the margin to finish; with a few seconds more than that, what it's holding is shot first)
+  const left = teleLeft();
+  if (B.mode === 'park') { if (left === Infinity) set('collect'); }
+  else if (left < 25) { if (!(B.needT > now && B.needT < now + 0.2)) { B.needT = now + 0.15; B.need = parkTime(f); }
+    const need = B.need, going = B.mode === 'shoot' && robot.held.length && stats.fired > (B.pf0 ?? Infinity) && now - (B.fireT ?? -9) < 0.8;
+    if (left < need - (going ? PARK.volley : 0) && !(B.mode === 'release' && B.resume === 'park')) { set('park'); B.parkAt = null; B.parkT = 0; B.parked = false; B.unstickUntil = 0; B.unstickDir = 0; B.parkGo = B.parkM = null; }
+    else if (B.mode === 'collect' && robot.held.length && left < need + PARK.shoot) set('shoot'); }
   if (aiDefense(B, f, now, sp, set, dt)) { B.settle = false; return; }
+  if (B.mode === 'park') return aiPark(B, f, now, sp, dt);
   // unstick: commanding motion but not moving (pinned on a robot, a wall or a flower) -> back off sideways briefly
   B.stall = cm > 0.15 && sp < 0.06 && B.mode !== 'flower' && !(B.mode === 'reloc' && B.phase === 'in') ? (B.stall || 0) + dt : 0;
   const others = bots.filter(o => o !== robot), touchBot = others.find(o => botsTouching(robot, o)), S = aiStyle();
@@ -5475,10 +5681,10 @@ function aiThink() {
       const r = aiDrive(fl.nx ? face + fl.nx * lipAt : fl.cx, fl.ny ? face + fl.ny * lipAt : fl.cy, hd, FL ? 0.35 : 0.2);
       // aiDrive's slow-down near the stop leaves it a fraction of an inch short (too little command to move it): keep
       // creeping forward (it faces the flower) until the lip links, and never back out of a link
-      if (robot.ramp >= 1) { B.pushT = B.pushT ?? now; if (robot.flowerLink === fl) B.linked = true; robot.cmd.fx = Math.max(robot.cmd.fx, B.linked ? 0 : 0.08); }
+      if (robot.ramp >= 1) { B.pushT = B.pushT ?? now; if (robot.flowerLink === fl) { B.linked = true; B.pushT = now; } robot.cmd.fx = Math.max(robot.cmd.fx, B.linked ? 0 : 0.08); }
       if (robot.ramp < 1) robot.cmd.fx = robot.cmd.fy = 0;
-      // not linked 1.5 s after the ramp's down (off square, or it can't get in): give up on that flower for a while
-      if (!B.linked && B.pushT !== undefined && now - B.pushT > 1.5) { (B.flSkip = B.flSkip || new Map()).set(fl, now + 20); B.phase = 'back'; B.backT = now; }
+      // not linked for 1.5 s with the ramp down (off square, it can't get in, or it was shoved off): give up on that flower for a while
+      if (B.pushT !== undefined && now - B.pushT > 1.5) { (B.flSkip = B.flSkip || new Map()).set(fl, now + 20); B.phase = 'back'; B.backT = now; }
       if (now - B.since > 14) B.phase = 'back';
     } else {
       robot.rampTarget = 0; aiDrive(ax, ay, hd, FL ? 1 : 0.5);
@@ -5606,10 +5812,13 @@ function aiThink() {
     // rather than sitting there holding its balls
     if (!there) B.stayT = null; else if (B.stayT == null) B.stayT = now;
     // (or, wherever it is, 3.5 s at a spot / 4.5 s stuck on the way with nothing fired: any shot that goes in is better than
-    // holding them. Given up on after 2 s if that shot never gets away, and not tried again for 3 s)
+    // holding them. Only time parked at the spot, or barely moving, counts, not the drive there (Easy takes a few seconds):
+    // it runs down again while the robot's moving. (Held up on and off by traffic: less will do after 6 s without a shot.) Given up on after 2 s if that shot never gets away, and not tried again for 3 s)
     const so = robot.sol, idle = now - Math.max(B.fireT ?? -9, B.since);
+    if (B.fireT !== B.slowF || B.slowS !== B.since) { B.slowF = B.fireT; B.slowS = B.since; B.slowT = 0; }
+    B.slowT = sp < 0.4 ? B.slowT + dt : Math.max(0, B.slowT - 2 * dt);
     const settle = (spots.length < 2 || !free) && !B.here && there && sp < 0.15 && now - B.stayT > 3 && (B.settle || idle > 3) // (then it empties the volley)
-      || !B.plant && !(B.setBan > now) && (B.settle || idle > (there ? 3.5 : 4.5) && sp < 0.4);
+      || !B.plant && !(B.setBan > now) && (B.settle || (there ? now - Math.max(B.stayT, B.fireT ?? -9) > 3.5 : false) && sp < 0.4 || (B.slowT > 4.5 || idle > 6 / L.speed && B.slowT > 0.8) && sp < 0.4);
     if (!B.settle) B.setOn = now; else if (now - Math.max(B.setOn, B.fireT ?? -9) > 2) { B.setBan = now + 3; }
     B.settle = !!(settle && !(B.setBan > now) && so && so.v && !so.blocked && (so.inScore ?? so.score ?? 0) >= 3); // (the fire gate takes this in place of a clean answer)
     if (B.settle) { if (!there) { robot.cmd.fx = 0; robot.cmd.fy = 0; } if (robot.locked) robot.shooting = true; }
@@ -5647,12 +5856,16 @@ function aiShotHere(f) {
 // Each point is aimed at from there (the aim slides across the cell with where you stand), and has to score from 2.5"
 // closer in too: a hood's nearest row was right on the edge, and with an inch of odometry drift, or the turret's 2"
 // offset, it had no shot at all once it got there (a robot held 4 balls 14 s, hopping along that row)
+// It's kept for the session, so it's worked out with that hive resting at full tilt and no robots about, whatever they're
+// doing when it's first asked for (mid-tip, or with one in the way, it came out several times too big or full of holes),
+// and everything's put back after
 const aiSpotCache = new Map();
 function aiSpotMap(side) {
-  const S = CFG.shooter, key = [alliance, side, S.hoodFixed ? fixedAlpha() : 'servo', S.under, S.J, S.counterRoller, S.crRemove, robot.aim || 'front', CFG.robot.model, opts.moveComp].join();
+  const S = CFG.shooter, key = [alliance, side, S.hoodFixed ? fixedAlpha() : 'servo', S.under, S.J, S.counterRoller, S.crRemove, aimKeyNow(), CFG.robot.model, opts.moveComp].join();
   let m = aiSpotCache.get(key); if (m) return m;
-  const h = hives[alliance], hcx = (h.x0 + h.x1) / 2, sg = alliance === 'blue' ? 1 : -1, f0 = shotFrame(), ok = new Map(), far0 = robot.aimFar;
+  const h = hives[alliance], hcx = (h.x0 + h.x1) / 2, sg = alliance === 'blue' ? 1 : -1, f0 = shotFrame(), ok = new Map(), was = [robot.aimFar, robot.tSide, dryOut, bots, Object.values(hives).map(q => [q, q.theta, q.omega])];
   const at = (u, v) => [hcx + sg * u * IN, side * v * IN];
+  try { bots = []; for (const q of Object.values(hives)) { q.theta = (q === h ? side : q.alliance === 'blue' ? 1 : -1) * CFG.hive.maxTilt; q.omega = 0; }
   for (let u = -40; u <= 56; u += 8) for (let v = 30; v <= 70; v += 8) {
     const [x, y] = at(u, v);
     if (Math.abs(x) > HALF - 9 * IN || Math.abs(y) > HALF - 9 * IN || (Math.abs(x) < AI_BOX.x + 2 * IN && Math.abs(y) < AI_BOX.y + 2 * IN)) continue;
@@ -5662,7 +5875,8 @@ function aiSpotMap(side) {
     const last = from(y); if (!solRobust(last) || !solRobust(from(y - side * 2.5 * IN))) continue;
     ok.set(u + ',' + v, last.vTop || last.v); // (every ±2σ scatter shot still in; the ball speed it needs, v58)
   }
-  robot.aimFar = far0; m = [];
+  } finally { [robot.aimFar, robot.tSide, dryOut, bots] = was; for (const [q, th, om] of was[4]) { q.theta = th; q.omega = om; } }
+  m = [];
   for (const k of ok.keys()) { const [u, v] = k.split(',').map(Number); let nb = 0; for (const [du, dv] of [[8, 0], [-8, 0], [0, 8], [0, -8]]) if (ok.has((u + du) + ',' + (v + dv))) nb++; if (nb >= 3) m.push(Object.assign(at(u, v), { v: ok.get(k) })); }
   if (!m.length) for (const k of ok.keys()) { const [u, v] = k.split(',').map(Number); m.push(Object.assign(at(u, v), { v: ok.get(k) })); } // (a thin band: every point that scores)
   aiSpotCache.set(key, m); return m;
@@ -5681,9 +5895,10 @@ function tick(now) {
 function frame(now) {
   if (menuOpen) { last = now; draw(); return; } // waiting on the start menu
   const dt = clamp((now - last) / 1000, 0, 0.1); last = now;
-  if ((run.mode === 'ranked' || run.mode === 'tele') && run.cd > 0) { run.cd -= dt; acc = 0; if (run.cd <= 0) flash('Go!'); } // 3, 2, 1
-  else if (run.mode === 'replay') replayFrame(dt);
-  else if (run.mode === 'auto') autoFrame(dt);
+  if (run.settle) { padView(); settleFrame(dt); }
+  else if ((run.mode === 'ranked' || run.mode === 'tele') && run.cd > 0) { run.cd -= dt; acc = 0; if (run.cd <= 0) flash('Go!'); } // 3, 2, 1
+  else if (run.mode === 'replay') { padView(); replayFrame(dt); }
+  else if (run.mode === 'auto') { padView(); autoFrame(dt); }
   else if (!run.over) {
     acc += dt;
     readInput();
@@ -5691,13 +5906,27 @@ function frame(now) {
     while (acc >= DT) {
       if (run.mode === 'ranked') recStep();
       physStep(); acc -= DT;
-      if (run.mode === 'ranked' && ++run.step >= RUN_STEPS) { acc = 0; endRanked(); break; } // the buzzer
-      if (run.mode === 'tele' && ++run.step >= TELE_STEPS) { acc = 0; endTele(); break; }
+      if (run.mode === 'ranked' && ++run.step >= RUN_STEPS) { buzzer(endRanked); break; }
+      if (run.mode === 'tele' && ++run.step >= TELE_STEPS) { buzzer(endTele); break; }
     }
-  }
+  } else padView();
   if (run.mode) runHud();
   spinShow(); draw(); hud();
 }
+// 0:00 of a ranked run or a TeleOp: the controls are dead (run.over) and the field settles in real time, so the last shots
+// are seen landing, then end() scores it and puts its card up. Whole steps only, so the result is the same at any frame
+// rate, and the same as end() called straight away, which runs the rest of the settle in one go (Esc does, to skip it)
+function buzzer(end) { run.over = true; run.cd = 0; run.settle = end; acc = 0; settleStart(); showRunbar();
+  for (const id of LOCK_PLAY) $(id).disabled = true; // (the panel's controls too: a ball still in the launcher is aimed. lockBuild gives them back)
+}
+function settleFrame(dt) {
+  const t0 = performance.now(); acc += dt;
+  while (acc >= DT) {
+    if (settleStep()) { settleEnd(); return; }
+    acc -= DT; if (performance.now() - t0 > 50) { acc = 0; break; } // (can't keep up: slower, not frozen)
+  }
+}
+function settleEnd() { const end = run.settle; run.settle = null; acc = 0; end(); showRunbar(); }
 // one physics step of everything. Only the player's controls (and the AI's decisions, once per frame) come from outside
 function physStep() {
   for (const fl of flowers) { fl.cd -= DT; fl.wasIn = fl.wedge > 0; fl.wedge = -9; }
@@ -5798,7 +6027,7 @@ const cv = document.getElementById('field'), ctx = cv.getContext('2d');
 let view = { s: 1, cx: 0, cy: 0 };
 function resize() {
   const r = cv.getBoundingClientRect(), dpr = devicePixelRatio || 1;
-  cv.width = r.width * dpr; cv.height = r.height * dpr;
+  cv.width = r.width * dpr; cv.height = r.height * dpr; view.pr = dpr;
   // driver's view: field turned so your alliance wall is at the bottom and the hives tip left / right
   const W = 162 * IN, H = 172 * IN; // field + 18" past your wall + 12" past the far wall
   view.s = Math.min(cv.width / W, cv.height / H); view.cx = cv.width / 2; view.cy = cv.height / 2;
@@ -5825,6 +6054,7 @@ const X = x => view.cx + x * view.s, Y = y => view.cy - y * view.s;
 function rectW(x0, y0, x1, y1) { ctx.rect(X(x0), Y(y1), (x1 - x0) * view.s, (y1 - y0) * view.s); }
 
 function draw() {
+  if (view.pr !== (devicePixelRatio || 1)) resize(); // (moved to a screen with another pixel ratio: no resize event comes for that)
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   // 3D view: three.js draws the field underneath; this canvas only keeps the hood panel on top
   if (window.V3 && V3.on) { ctx.clearRect(0, 0, cv.width, cv.height); V3.render(); drawHoodPanel(); return; }
@@ -5901,7 +6131,7 @@ function draw() {
   for (const h of Object.values(hives)) drawHiveTop(h, 'over');
   // trajectory preview (P)
   const f = shotFrame(), sol = robot.sol;
-  if (sol && opts.preview && sol.v) drawPreview(f, sol);
+  if (sol && opts.preview && sol.v) drawPreview(f);
   // airborne balls with shadows
   for (const b of balls) if (b.state === 'air') {
     ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.arc(X(b.x), Y(b.y), b.r * view.s, 0, 7); ctx.fill();
@@ -5950,7 +6180,9 @@ const hoodFont = (sz, u, w = 400) => `${w} ${Math.round(sz * u * (devicePixelRat
 function hoodSide(px, py, pw, ph, u, t) {
   const S = CFG.shooter, d = devicePixelRatio || 1, sol = robot.sol, k = u * d;
   const comp = t && robot.hoodComp !== null && robot.hoodComp !== undefined, low = robot.rpm < robot.targetRpm * (1 - S.readyTol);
-  const status = !t ? ['NO SHOT', '#9aa1ad'] : robot.turretHold ? ['TURRET DEADZONE', '#f0a030']
+  const ip = robot.ipMode && robot.ipSet; // tuning, or your own table: judged by what was set, not the solver's answer
+  const status = ip ? (robot.turretHold ? ['TURRET DEADZONE', '#f0a030'] : robot.atSpeed ? ['READY', '#3ccf6e'] : low ? ['WAITING FOR WHEEL', '#f0a030'] : ['SETTLING', '#d6dbe3'])
+    : !t ? ['NO SHOT', '#9aa1ad'] : robot.turretHold ? ['TURRET DEADZONE', '#f0a030']
     : S.hoodFixed ? (robot.atSpeed ? ['READY', '#3ccf6e'] : ['WAITING FOR WHEEL', '#f0a030']) // only the wheel speed can change
     : !comp ? ['WAITING FOR WHEEL', '#f0a030'] : low ? ['COMPENSATING', '#4fc3f7'] : robot.atSpeed ? ['READY', '#3ccf6e'] : ['SETTLING', '#d6dbe3'];
   hoodBox(px, py, pw, ph, u, (S.hoodFixed ? 'FIXED ' : '') + (S.under ? 'LIP' : 'HOOD'), status); // (an undershooter has a lip, not a hood)
@@ -5984,7 +6216,8 @@ function hoodSide(px, py, pw, ph, u, t) {
     ctx.strokeStyle = col; ctx.lineWidth = w * d; ctx.setLineDash(dash.map(v => v * d));
     ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(ex + len * Math.cos(e), ey - len * Math.sin(e)); ctx.stroke(); ctx.setLineDash([]);
   };
-  if (t) { ray(t[0].alpha, L, 'rgba(60,207,110,0.85)', [4, 3], 1.5); ray(robot.hoodCmd, L, 'rgba(79,195,247,0.85)', [2, 3], 1.5); }
+  if (ip) ray(robot.ipSet.alpha, L, 'rgba(79,195,247,0.85)', [2, 3], 1.5);
+  else if (t) { ray(t[0].alpha, L, 'rgba(60,207,110,0.85)', [4, 3], 1.5); ray(robot.hoodCmd, L, 'rgba(79,195,247,0.85)', [2, 3], 1.5); }
   ray(robot.hood, L, '#f5c518', [], 2.5);
   { const e = robot.hood, hx = ex + L * Math.cos(e), hy = ey - L * Math.sin(e), a = 8 * k;
     ctx.fillStyle = '#f5c518'; ctx.beginPath(); ctx.moveTo(hx, hy);
@@ -6014,14 +6247,14 @@ function hoodSide(px, py, pw, ph, u, t) {
   if (ago >= 0 && ago < 0.18) { const e = last.hood, D = ago * 450 * k; ctx.fillStyle = '#f5c518'; ctx.beginPath(); ctx.arc(ex + D * Math.cos(e), ey - D * Math.sin(e), rb * 0.9, 0, 7); ctx.fill(); }
   // legend + numbers
   let y = py + 238 * k; ctx.font = hoodFont(10, u);
-  for (const [col, txt] of [['#f5c518', under ? 'ball exit line now' : 'hood now'], ['rgba(79,195,247,0.9)', `${under ? 'lip' : 'hood'} for the flywheel speed now`], ['rgba(60,207,110,0.9)', 'flattest arc that drops in']]) {
+  for (const [col, txt] of [['#f5c518', under ? 'ball exit line now' : 'hood now'], ['rgba(79,195,247,0.9)', `${under ? 'lip' : 'hood'} ${!ip ? 'for the flywheel speed now' : robot.ipMode === 'tune' ? 'you set' : 'from your table'}`]].concat(ip ? [] : [['rgba(60,207,110,0.9)', 'flattest arc that drops in']])) {
     ctx.fillStyle = col; ctx.fillRect(px + 12 * k, y - 6 * k, 12 * k, 3 * k); ctx.fillStyle = '#9aa1ad'; ctx.fillText(txt, px + 30 * k, y - 2 * k); y += 14 * k;
   }
   const need = t ? speedForHood(t, robot.hood) : null;
   ctx.fillStyle = '#d6dbe3'; ctx.font = hoodFont(10.5, u);
   ctx.fillText(`Flywheel ${Math.round(robot.rpm)} / ${Math.round(robot.targetRpm)} rpm` + (CFG.robot.M.belt ? ` (${Math.round(flyTps(robot.w))} ticks/s)` : ''), px + 12 * k, y + 6 * k);
   const band = S.hoodFixed && sol && sol.vLow !== undefined;
-  ctx.fillText(!need ? 'No shot from here' : band ? `Ball ${exitFor(robot.w).toFixed(2)} m/s · scores ${sol.vLow.toFixed(2)}–${sol.vHigh.toFixed(2)}`
+  ctx.fillText(ip ? `Ball ${exitFor(robot.w).toFixed(2)} m/s · set for ${exitFor(robot.ipSet.w).toFixed(2)}` : !need ? 'No shot from here' : band ? `Ball ${exitFor(robot.w).toFixed(2)} m/s · scores ${sol.vLow.toFixed(2)}–${sol.vHigh.toFixed(2)}`
     : `Ball ${exitFor(robot.w).toFixed(2)} m/s · hood needs ${need.v.toFixed(2)}`, px + 12 * k, y + 21 * k);
   const rw_ = Math.abs(spinRatio()) * exitFor(robot.w); // surface speed of the spin, rω
   ctx.fillStyle = under ? '#7ee0a0' : '#f0a030';
@@ -6424,13 +6657,16 @@ function drawHiveTop(h, layer) {
   }
 }
 
-function drawPreview(f, sol) {
-  // ghost ball at the current flywheel speed / turret / hood angle, through the same collision code as real shots
-  const S = CFG.shooter, v = robot.body.getLinearVelocity(), yaw = f.a + robot.turret;
-  const vExit = exitFor(robot.w);
+// the preview's ghost ball (2D and 3D): fired now at the flywheel's speed and the turret and hood angles, with the shooter's own
+// velocity (spin included) as a real shot has. airBallStep flies it through the same collision code
+function ghostBall(f) {
+  const S = CFG.shooter, v = launchBase(f), yaw = f.a + robot.turret, vExit = exitFor(robot.w);
   const b = { kind: 'pollen', r: CFG.pollen.r, m: CFG.pollen.m, k: pollenK(), x: f.x, y: f.y, z: S.exitHeight, age: 0, state: 'air',
     vx: vExit * Math.cos(robot.hood) * Math.cos(yaw) + v.x, vy: vExit * Math.cos(robot.hood) * Math.sin(yaw) + v.y, vz: vExit * Math.sin(robot.hood) };
-  launchSpin(b, Math.cos(yaw), Math.sin(yaw), vExit);
+  launchSpin(b, Math.cos(yaw), Math.sin(yaw), vExit); return b;
+}
+function drawPreview(f) {
+  const b = ghostBall(f);
   ctx.fillStyle = 'rgba(245,197,24,0.7)';
   for (let i = 0; i < 4 / DT; i++) {
     const r = airBallStep(b, DT, true);
@@ -6521,7 +6757,7 @@ function hud() {
   $('hWheel').textContent = `${SD.wheels.toFixed(1)}× a 72 mm Rhino (${(CFG.shooter.J * 1e4).toFixed(2)} kg·cm²)`;
   $('hDip').textContent = `${(SD.dip * 100).toFixed(1)}%`;
   $('hRec').textContent = `${(SD.recover * 1000).toFixed(0)} ms`;
-  $('hBurst').textContent = `${SD.burst.toFixed(2)} s (feed every ${(CFG.shooter.feedInterval * 1000).toFixed(0)} ms)`;
+  $('hBurst').textContent = `${SD.burst.toFixed(2)} s (feed every ${(SD.feed * 1000).toFixed(0)} ms)`;
   const BL = robot.burstLog;
   $('hLast').textContent = BL ? `${BL.n} ball${BL.n === 1 ? '' : 's'} in ${(BL.last - BL.t0).toFixed(2)} s` : '—';
   $('hRef').textContent = `${SD.refRpm.toFixed(0)} rpm (${SD.energy.toFixed(1)} J stored)`;
@@ -6569,13 +6805,15 @@ function setRobotModel(key) {
     applyModel(key); CFG.shooter.jGcm2 = CFG.robot.M.jDefault; applyShooterSpecs(); applyDriveSpecs(); syncBuildUI(); resetField();
     if (!menuOpen) flash(`Robot ${ROBOT_MODELS[CFG.robot.model].name}`);
   }
-  syncRobotUI(); INTERP.set = null; interpUI(); // (each model has its own table)
+  syncRobotUI(); INTERP.set = null; interpUI(); // (each model has its own tables)
 }
 // ---- interpolation tuner panel ----
-const hoodWord = () => CFG.shooter.under ? 'lip' : 'hood';
+// another robot or shooter type (a replay's build too): its own table, and tuning starts afresh inside its hood / lip range
+function interpSync() { if (INTERP.shown !== interpKey()) { INTERP.set = null; interpUI(); } }
+const hoodWord = () => CFG.shooter.under ? 'lip' : 'hood', shooterWord = () => CFG.shooter.under ? 'undershooter' : 'hood';
 function interpUI() {
   const t = interpTable(), M = ROBOT_MODELS[CFG.robot.model], hw = hoodWord();
-  $('sInterp').value = INTERP.mode; $('cTune').checked = INTERP.tune;
+  INTERP.shown = interpKey(); $('sInterp').value = INTERP.mode; $('cTune').checked = INTERP.tune;
   const tb = $('ipTable'); tb.textContent = '';
   if (t.length) {
     const hr = tb.insertRow(); for (const h of ['Distance', 'Ticks/s', 'Flywheel rpm', hw[0].toUpperCase() + hw.slice(1), '']) { const th = document.createElement('th'); th.textContent = h; hr.appendChild(th); }
@@ -6583,13 +6821,14 @@ function interpUI() {
       const r = tb.insertRow(); r.dataset.d = p.d;
       for (const v of [`${p.d.toFixed(1)}"`, Math.round(rpmTps(p.rpm)), p.rpm, `${p.lip.toFixed(1)}°`]) r.insertCell().textContent = v;
       const b = document.createElement('button'); b.textContent = '×'; b.title = 'Delete this point';
-      b.onclick = () => { INTERP.tables[CFG.robot.model].splice(i, 1); interpStore(); interpUI(); b.blur(); };
+      b.onclick = () => { INTERP.tables[interpKey()].splice(i, 1); interpStore(); interpUI(); b.blur(); };
       r.insertCell().appendChild(b);
     });
   }
-  const notes = [`${M.name} table: ${t.length ? t.length + (t.length === 1 ? ' point (one point: the same shot everywhere)' : ' points') : 'no points yet'}.`];
+  const notes = [`${M.name} ${shooterWord()} table: ${t.length ? t.length + (t.length === 1 ? ' point (one point: the same shot everywhere)' : ' points') : 'no points yet'}.`];
   if (INTERP.mode === 'custom' && !t.length) notes.push('Custom interpolate needs at least one point; until then the solver aims.');
   if (INTERP.tune) notes.push('Tuning mode is on: the flywheel and hood follow your D-pad, not the table or the solver.');
+  if (CFG.shooter.hoodFixed) notes.push(`The ${hw} is fixed at ${fixedDeg()}°, so only the flywheel is tuned or taken from the table.`);
   notes.push('Distance is from the shooter to the raised cell\'s window. Past the first or last point the end values are used. The table also aims in the TeleOp after an auto; ranked runs, replays, autos and the AI always use the solver.');
   $('ipNote').textContent = notes.join(' ');
 }
@@ -6612,20 +6851,20 @@ function interpHud() { // live readout in the tuner panel
 }
 $('sInterp').addEventListener('change', e => { INTERP.mode = e.target.value; e.target.blur(); interpStore(); interpUI(); flash(INTERP.mode === 'custom' ? (interpTable().length ? 'Custom interpolate: your table' : 'Custom interpolate: add points first (the solver aims until then)') : 'Auto interpolate: the shot solver'); });
 $('cTune').addEventListener('change', e => { INTERP.tune = e.target.checked; INTERP.set = null; e.target.blur(); interpUI(); flash(INTERP.tune ? 'Tuning mode: D-pad sets flywheel / hood, L3 saves' : 'Tuning mode off'); });
-$('bIpCopy').onclick = async e => { e.target.blur(); const txt = JSON.stringify({ format: 'biobuzz-interp 1', robot: CFG.robot.model, points: interpTable() });
+$('bIpCopy').onclick = async e => { e.target.blur(); const txt = JSON.stringify({ format: 'biobuzz-interp 1', robot: CFG.robot.model, shooter: shooterWord(), points: interpTable() });
   try { await navigator.clipboard.writeText(txt); flash('Table copied'); } catch (err) { window.prompt('Copy this table:', txt); } };
-$('bIpPaste').onclick = e => { e.target.blur(); const txt = window.prompt(`Paste a table for ${ROBOT_MODELS[CFG.robot.model].name} (from Copy table):`); if (!txt) return;
+$('bIpPaste').onclick = e => { e.target.blur(); const txt = window.prompt(`Paste a table for ${ROBOT_MODELS[CFG.robot.model].name} ${shooterWord()} (from Copy table):`); if (!txt) return;
   const lim = { rpm: [0, Math.round(flyFree() * 0.98 * 30 / Math.PI)], lip: lipRangeNow().map(v => Math.round(v * 100) / 100), n: 0 }; // (what the tuner's own buttons can reach)
   try { const j = JSON.parse(txt), pts = interpClean(Array.isArray(j) ? j : j && j.points, lim);
     if (!pts.length) { if (lim.n) { interpUI(); $('ipNote').textContent = `No usable points: every distance was off the field (0-210"). Nothing changed. ` + $('ipNote').textContent; return; } throw new Error('no points'); }
-    INTERP.tables[CFG.robot.model] = pts; interpStore(); interpUI(); flash(`Table loaded: ${pts.length} points`);
+    INTERP.tables[interpKey()] = pts; interpStore(); interpUI(); flash(`Table loaded: ${pts.length} points`);
     $('ipNote').textContent = `Table loaded: ${pts.length} point${pts.length === 1 ? '' : 's'}` + (lim.n ? ` (${lim.n} outside what this shooter can do: off-field points dropped, flywheel kept to 0-${lim.rpm[1]} rpm, ${hoodWord()} to ${lim.lip[0].toFixed(1)}-${lim.lip[1].toFixed(1)}°).` : '.') + ' ' + $('ipNote').textContent;
   } catch (err) { interpUI(); $('ipNote').textContent = 'That isn\'t a table (copy one with Copy table): nothing changed. ' + $('ipNote').textContent; flash('That isn\'t a table (copy one with Copy table)'); } };
 $('bIpClear').onclick = e => { e.target.blur(); const t = interpTable(); if (!t.length) return;
-  if (!window.confirm(`Delete all ${t.length} points of the ${ROBOT_MODELS[CFG.robot.model].name} table?`)) return;
-  INTERP.tables[CFG.robot.model] = []; interpStore(); interpUI(); flash('Table cleared'); };
+  if (!window.confirm(`Delete all ${t.length} points of the ${ROBOT_MODELS[CFG.robot.model].name} ${shooterWord()} table?`)) return;
+  INTERP.tables[interpKey()] = []; interpStore(); interpUI(); flash('Table cleared'); };
 interpUI();
-// shoot-on-the-move tuner sliders
+// shoot-on-the-move tuner sliders (the remembered values are kept inside them too)
 const SOM_UI = [ // [slider, key, slider -> value, value -> slider, label]
   ['sSomLead', 'leadK', v => v / 100, x => x * 100, x => `${Math.round(x * 100)}%`],
   ['sSomVel', 'velTau', v => v / 1000, x => x * 1000, x => `${Math.round(x * 1000)} ms`],
@@ -6643,6 +6882,7 @@ function somUI() {
   $('vSomNote').textContent = 'Yours only: free practice and the TeleOp after an auto. Ranked runs, replays, autos and the AI use the defaults.';
 }
 for (const [id, k, fromS] of SOM_UI) {
+  SOM[k] = clamp(SOM[k], fromS(+$(id).min), fromS(+$(id).max));
   $(id).addEventListener('input', e => { SOM[k] = fromS(+e.target.value); somStore(); somUI(); });
   $(id).addEventListener('change', e => e.target.blur());
 }
@@ -6696,14 +6936,14 @@ const GH_REPO = (() => {
 //     the stored pollen wait in a line up the transfer (the front one at the stopper); v1.5's wedge goes ~94% into a flower;
 //     the flower arm and wedge are solid against pollen; the hive base is the CAD's (foot bars and leaning legs, no
 //     corner blocks); the turret runs on two Axon MINIs at 6 V, 1:1 (~653°/s) with a 10° deadzone by default
-const RANKED = { len: 120, accuracy: 0.9, version: 58, countdown: 3 }; // 58: pollen can no longer be squeezed inside a robot frame or past the 0.6" foam knee (frameGuard); with no stay-in arc the shooter falls back to arcs that go in (bounce-outs allowed) instead of holding. 57: bug-fix round: outtake only where a pollen fits (none trapped on the frame front; none out through a deployed ramp), the ramp swing carries pollen at tip speed, nectar finds room past a parked robot, nothing enters or returns during the end settle, the pollen tiebreak counts pollen you scored, ghost shots must stay in the cell, wait / ready / slow / rapid fire hold with no answer or in the turret deadzone, stick inputs recorded at most 60 Hz past a small hysteresis. 55: shoot-on-the-move retuned for full drive speed: lead 0.9 (was 1.0), velocity filter 15 ms (30), turret feedforward 0.8 (1.0), gyro lead 0.03 s (0.05), flywheel look-ahead 0.2 s (0.4), release gate 1 sigma rapid fire / 1.5 slow fire (1.5 / 2). 54: v1.5 / 490 RPM / 22 lb / 4,500 g·cm² / consistency 8 / odometry 55% / 360° turret defaults; SOTM turret lead from the exact moving solve (capped 40° in rapid fire); corner shots take the flat arc (lip ~18.5°) and try the window a little off centre. 53: slow fire (LB) fires at half rapid fire's rate (a ball every 0.146 s on v1.5) instead of waiting for the wheel to settle after each ball. 52: new shoot-on-the-move (sotmStep: shot re-solved from the predicted release spot every step, lip follows a wheel-speed observer, geometric turret feedforward, release only when a ghost ball lands with 1.5-2 sigma of scatter, burst overspeed). 51: every robot starts with its flywheel stopped (was already spun up) and the first ball of a press waits until it's within 5% of speed; more than 5% off its target the flywheel loop runs the motors flat out, forward to spin up and reversed to brake, so both take longer with more inertia. 50: undershooter lip opens to 19° (flattest arc 27.6° from vertical, was 25.7°); the aim point slides across the cell so the shot crosses the middle of the window from off to the side (corners), the back corners are the far / near one; on the move the flywheel targets the flattest arc that drops in + 2° (was the steepest in the window), maxLead 55°, yawLead 0.05; a moving ball faster than every arc takes the most demanding one (was the slowest); the burst count works again (v49 had it inside a comment: plain ready shots and the autos' follow-up balls didn't count bursts). 49: RB / Shift+Space fast fire streams again, never gated, moving or not (0.85 transfer power, 4 balls in 0.22 s: the feed gap keeps the part of a step it ran over). 48: moving hood table covers the whole window of arcs that drop in (flatter ones too: a drooping wheel walks the hood flatter, less lead), wheel at the most demanding arc's speed, rapid fire waits for an arc that lands each ball, moving shots need a real answer and the turret locked, shooter velocity includes the turn, maxLead 45°, freshTol 0.25. 47: moving shots solved exactly in the field's frame (sideways lead = asin(sideways speed / exit's horizontal speed), drag on the ball's ground speed), turret aims from where the robot is now, flywheel target-rate feedforward (wheelLead 0.4 s), the first ball of a press waits for a shot that lands while moving, steeper arcs absorb a too-fast wheel. 46: shoot-on-the-move fixed: the shot search runs to the end while driving (it used to restart before finishing) and keeps the last real answer meanwhile (was a blocked placeholder ~25% of the time), look-ahead 0.1 s with acceleration, full lead / feedforward, 30 ms velocity filter, turret P 35, IMU latency lead, ready shots wait for an answer solved at about the current velocity, LB precise also waits for the hood. 45: the intake reverses at a third of the speed (belts, the ball it spits out, the push on balls in front). 44: flywheel losses: squeeze hysteresis (~0.5 J a ball, dip 3.8% -> 5.0%), bearing / belt drag, a 0.4 s velocity loop (was an ideal 0.15 s), the lip and ready checks act on a lagged encoder reading, lip servo 100°/s (was 250), burst spread x2; v1.5 LB precise threshold 3.8% (keeps ~0.84 s for 4). RB fast at the default inertia now lands ~2.4 of 4. 43: v1.5 RB fast feeds a ball every 0.073 s at most (4 in ~0.22 s, was 0.14); LB precise waits for 0.65% (was 0.5%: ~10% quicker). 42: v1.5 LB precise waits for the flywheel to recover (within 0.5%) and the turret before each ball (~0.3 s a ball, was 0.05). 41: v1.5 shooter rework: 20:27 belt, steel disc inertia (g·cm²), gecko feed at 0.6 / 0.85 power, lip refit to the team's data (9° + 0.98 x lip: 0° / ~1,710 ticks/s in front, ~15° / ~1,975 at the wall), window entry needs the centre to cross the plane and the whole ball to clear the 1" rib, bounce-outs from lowered cells. 40: lip retuned to the real robot (11.5° + 1.1 x lip: ~0° in front of the hive, ~16° from the wall); the Rhino tread's 3.5 mm squash drives the ball at 32.5 mm. 39: the undershooter's ball leaves 11° forward of vertical at lip 0 (lip ~0.6° from right in front of the hive, as on the real robot); new default build: servo hood, 330° turret with the deadzone at the front. 38: the pack rests at 13.0 V (was 12.9); optional battery drain (never in ranked). 37: the roller only pulls pollen it touches (then hard), 15% faster vectoring, intake pollen kept out of the wall, flowers feed only all the way in within ~20°. 36: start against your right-hand wall facing the raised cell, waiting pollen fight under the roller, flower pollen leave from where they sat. 35: start in front of the hive, slower vectoring, steadier shots, balls ride up through the launcher, high aim points, flowers take an angled wedge, walls hold pollen. 34: shots take the flattest arc that drops in + 2°; 'auto' aim point. 33: foam contacts: robot parts don't bounce, squeezed pollen squash (no pop-ups), short landing search. 32: intake vectoring ~15% slower (vecV 0.55 -> 0.47). 31: corner rams: popped pollen land on the others and settle where they fit, no bullet sub-stepping on the tiles (it teleported wedged pollen up to 15"), a squeezed pollen pops at most once per squeeze, never pushed through the wall. 30: held pollen go in diagonally through a 2-wide funnel (2 at a time), vectoring +15%, right side faster. 29: intake ~35% faster (row of 4 ~0.55 s); held pollen drawn rolling. 28: a row of 4 in ~0.75 s (faster grab + vectoring), best-placed waiting pollen first. 27: roller holds a touched pollen when braking (no more repelled side pollen); full pauses the intake instead of switching it off; held pollen vectored to the middle at vecV under the roller (was an instant slide); Shift toggles the intake. 26: roller grab ~1 s at full speed (driveK 0.1 -> 0.015). 25: driving in no longer erases the edge penalty (drive-in grip scaled by position). 24: slower intake + vectoring, stronger right bias, pickup point under the roller. 23: absent robots' preloads in the loading zone (always 40 pollen); auto garden slam. 22: intake always takes pollen in (faster pull, driving in helps, grip floor at the ends). 21: pollen out of the field is thrown back in. 20: no nectar on a tip. 19: real flower geometry + push-out feed, v1 wedge. 18: manual field layout + end-of-match scoring (park, cell, flowers, garden), nectar. 17: Tier 3 hive (contact-driven torque, two-way coupling, cell solver). 16: Tier 2 (strafe loss, physical shot scatter, rolling, pinch pop-out, roller bumper). 15: intake 40% slower. 14: intake speed is a hard cap (no ramming pollen in). 13: speed-controlled intake, slow edges, right-biased. 12: intake pull-in time doubled. 11: intake pull down another third. 10: intake pull halved again. 9: aim at the raised cell height, slower intake pull. 8: flower feed line / angled entry, 40A grip, turret move tuning. 7: tier-1 constants (hollow pollen, drag/lift, hive 30°, drive drag). 6: physics revamp (contacts, battery, motors, hive damper, airborne pollen hits robots) 56: Space (keyboard rapid fire) on the move: only the first ball waits for the shoot-on-the-move release check, the rest stream right behind it (4 in 0.22 s; RB still checks every ball). 55: shoot-on-the-move retuned for full drive speed: lead 0.9 (was 1.0), velocity filter 15 ms (30), turret feedforward 0.8 (1.0), gyro lead 0.03 s (0.05), flywheel look-ahead 0.2 s (0.4), release gate 1 sigma rapid fire / 1.5 slow fire (1.5 / 2). 54: v1.5 / 490 RPM / 22 lb / 4,500 g·cm² / consistency 8 / odometry 55% / 360° turret defaults; SOTM turret lead from the exact moving solve (capped 40° in rapid fire); corner shots take the flat arc (lip ~18.5°) and try the window a little off centre. 53: slow fire (LB) fires at half rapid fire's rate (a ball every 0.146 s on v1.5) instead of waiting for the wheel to settle after each ball. 52: new shoot-on-the-move (sotmStep: shot re-solved from the predicted release spot every step, lip follows a wheel-speed observer, geometric turret feedforward, release only when a ghost ball lands with 1.5-2 sigma of scatter, burst overspeed). 51: every robot starts with its flywheel stopped (was already spun up) and the first ball of a press waits until it's within 5% of speed; more than 5% off its target the flywheel loop runs the motors flat out, forward to spin up and reversed to brake, so both take longer with more inertia. 50: undershooter lip opens to 19° (flattest arc 27.6° from vertical, was 25.7°); the aim point slides across the cell so the shot crosses the middle of the window from off to the side (corners), the back corners are the far / near one; on the move the flywheel targets the flattest arc that drops in + 2° (was the steepest in the window), maxLead 55°, yawLead 0.05; a moving ball faster than every arc takes the most demanding one (was the slowest); the burst count works again (v49 had it inside a comment: plain ready shots and the autos' follow-up balls didn't count bursts). 49: RB / Shift+Space fast fire streams again, never gated, moving or not (0.85 transfer power, 4 balls in 0.22 s: the feed gap keeps the part of a step it ran over). 48: moving hood table covers the whole window of arcs that drop in (flatter ones too: a drooping wheel walks the hood flatter, less lead), wheel at the most demanding arc's speed, rapid fire waits for an arc that lands each ball, moving shots need a real answer and the turret locked, shooter velocity includes the turn, maxLead 45°, freshTol 0.25. 47: moving shots solved exactly in the field's frame (sideways lead = asin(sideways speed / exit's horizontal speed), drag on the ball's ground speed), turret aims from where the robot is now, flywheel target-rate feedforward (wheelLead 0.4 s), the first ball of a press waits for a shot that lands while moving, steeper arcs absorb a too-fast wheel. 46: shoot-on-the-move fixed: the shot search runs to the end while driving (it used to restart before finishing) and keeps the last real answer meanwhile (was a blocked placeholder ~25% of the time), look-ahead 0.1 s with acceleration, full lead / feedforward, 30 ms velocity filter, turret P 35, IMU latency lead, ready shots wait for an answer solved at about the current velocity, LB precise also waits for the hood. 45: the intake reverses at a third of the speed (belts, the ball it spits out, the push on balls in front). 44: flywheel losses: squeeze hysteresis (~0.5 J a ball, dip 3.8% -> 5.0%), bearing / belt drag, a 0.4 s velocity loop (was an ideal 0.15 s), the lip and ready checks act on a lagged encoder reading, lip servo 100°/s (was 250), burst spread x2; v1.5 LB precise threshold 3.8% (keeps ~0.84 s for 4). RB fast at the default inertia now lands ~2.4 of 4. 43: v1.5 RB fast feeds a ball every 0.073 s at most (4 in ~0.22 s, was 0.14); LB precise waits for 0.65% (was 0.5%: ~10% quicker). 42: v1.5 LB precise waits for the flywheel to recover (within 0.5%) and the turret before each ball (~0.3 s a ball, was 0.05). 41: v1.5 shooter rework: 20:27 belt, steel disc inertia (g·cm²), gecko feed at 0.6 / 0.85 power, lip refit to the team's data (9° + 0.98 x lip: 0° / ~1,710 ticks/s in front, ~15° / ~1,975 at the wall), window entry needs the centre to cross the plane and the whole ball to clear the 1" rib, bounce-outs from lowered cells. 40: lip retuned to the real robot (11.5° + 1.1 x lip: ~0° in front of the hive, ~16° from the wall); the Rhino tread's 3.5 mm squash drives the ball at 32.5 mm. 39: the undershooter's ball leaves 11° forward of vertical at lip 0 (lip ~0.6° from right in front of the hive, as on the real robot); new default build: servo hood, 330° turret with the deadzone at the front. 38: the pack rests at 13.0 V (was 12.9); optional battery drain (never in ranked). 37: the roller only pulls pollen it touches (then hard), 15% faster vectoring, intake pollen kept out of the wall, flowers feed only all the way in within ~20°. 36: start against your right-hand wall facing the raised cell, waiting pollen fight under the roller, flower pollen leave from where they sat. 35: start in front of the hive, slower vectoring, steadier shots, balls ride up through the launcher, high aim points, flowers take an angled wedge, walls hold pollen. 34: shots take the flattest arc that drops in + 2°; 'auto' aim point. 33: foam contacts: robot parts don't bounce, squeezed pollen squash (no pop-ups), short landing search. 32: intake vectoring ~15% slower (vecV 0.55 -> 0.47). 31: corner rams: popped pollen land on the others and settle where they fit, no bullet sub-stepping on the tiles (it teleported wedged pollen up to 15"), a squeezed pollen pops at most once per squeeze, never pushed through the wall. 30: held pollen go in diagonally through a 2-wide funnel (2 at a time), vectoring +15%, right side faster. 29: intake ~35% faster (row of 4 ~0.55 s); held pollen drawn rolling. 28: a row of 4 in ~0.75 s (faster grab + vectoring), best-placed waiting pollen first. 27: roller holds a touched pollen when braking (no more repelled side pollen); full pauses the intake instead of switching it off; held pollen vectored to the middle at vecV under the roller (was an instant slide); Shift toggles the intake. 26: roller grab ~1 s at full speed (driveK 0.1 -> 0.015). 25: driving in no longer erases the edge penalty (drive-in grip scaled by position). 24: slower intake + vectoring, stronger right bias, pickup point under the roller. 23: absent robots' preloads in the loading zone (always 40 pollen); auto garden slam. 22: intake always takes pollen in (faster pull, driving in helps, grip floor at the ends). 21: pollen out of the field is thrown back in. 20: no nectar on a tip. 19: real flower geometry + push-out feed, v1 wedge. 18: manual field layout + end-of-match scoring (park, cell, flowers, garden), nectar. 17: Tier 3 hive (contact-driven torque, two-way coupling, cell solver). 16: Tier 2 (strafe loss, physical shot scatter, rolling, pinch pop-out, roller bumper). 15: intake 40% slower. 14: intake speed is a hard cap (no ramming pollen in). 13: speed-controlled intake, slow edges, right-biased. 12: intake pull-in time doubled. 11: intake pull down another third. 10: intake pull halved again. 9: aim at the raised cell height, slower intake pull. 8: flower feed line / angled entry, 40A grip, turret move tuning. 7: tier-1 constants (hollow pollen, drag/lift, hive 30°, drive drag). 6: physics revamp (contacts, battery, motors, hive damper, airborne pollen hits robots)
+const RANKED = { len: 120, accuracy: 0.9, version: 61, countdown: 3 }; // 61: real flywheel speed loss (v67); 60: bug hunt 5: fixed hoods can be ready, trim counts for moving shots, v1 slow fire is half the rapid rate, balls no longer freeze on bars or flower tops, the end tally waits for ground balls, the wall holds from outside too, autos know where the deadzone is. 59: the end of a match waits until both hives and the pieces in their cells have been still 1.5 s (a tip about to happen counts); outtake and the flower ramp stop at the buzzer. 58: pollen can no longer be squeezed inside a robot frame or past the 0.6" foam knee (frameGuard); with no stay-in arc the shooter falls back to arcs that go in (bounce-outs allowed) instead of holding. 57: bug-fix round: outtake only where a pollen fits (none trapped on the frame front; none out through a deployed ramp), the ramp swing carries pollen at tip speed, nectar finds room past a parked robot, nothing enters or returns during the end settle, the pollen tiebreak counts pollen you scored, ghost shots must stay in the cell, wait / ready / slow / rapid fire hold with no answer or in the turret deadzone, stick inputs recorded at most 60 Hz past a small hysteresis. 55: shoot-on-the-move retuned for full drive speed: lead 0.9 (was 1.0), velocity filter 15 ms (30), turret feedforward 0.8 (1.0), gyro lead 0.03 s (0.05), flywheel look-ahead 0.2 s (0.4), release gate 1 sigma rapid fire / 1.5 slow fire (1.5 / 2). 54: v1.5 / 490 RPM / 22 lb / 4,500 g·cm² / consistency 8 / odometry 55% / 360° turret defaults; SOTM turret lead from the exact moving solve (capped 40° in rapid fire); corner shots take the flat arc (lip ~18.5°) and try the window a little off centre. 53: slow fire (LB) fires at half rapid fire's rate (a ball every 0.146 s on v1.5) instead of waiting for the wheel to settle after each ball. 52: new shoot-on-the-move (sotmStep: shot re-solved from the predicted release spot every step, lip follows a wheel-speed observer, geometric turret feedforward, release only when a ghost ball lands with 1.5-2 sigma of scatter, burst overspeed). 51: every robot starts with its flywheel stopped (was already spun up) and the first ball of a press waits until it's within 5% of speed; more than 5% off its target the flywheel loop runs the motors flat out, forward to spin up and reversed to brake, so both take longer with more inertia. 50: undershooter lip opens to 19° (flattest arc 27.6° from vertical, was 25.7°); the aim point slides across the cell so the shot crosses the middle of the window from off to the side (corners), the back corners are the far / near one; on the move the flywheel targets the flattest arc that drops in + 2° (was the steepest in the window), maxLead 55°, yawLead 0.05; a moving ball faster than every arc takes the most demanding one (was the slowest); the burst count works again (v49 had it inside a comment: plain ready shots and the autos' follow-up balls didn't count bursts). 49: RB / Shift+Space fast fire streams again, never gated, moving or not (0.85 transfer power, 4 balls in 0.22 s: the feed gap keeps the part of a step it ran over). 48: moving hood table covers the whole window of arcs that drop in (flatter ones too: a drooping wheel walks the hood flatter, less lead), wheel at the most demanding arc's speed, rapid fire waits for an arc that lands each ball, moving shots need a real answer and the turret locked, shooter velocity includes the turn, maxLead 45°, freshTol 0.25. 47: moving shots solved exactly in the field's frame (sideways lead = asin(sideways speed / exit's horizontal speed), drag on the ball's ground speed), turret aims from where the robot is now, flywheel target-rate feedforward (wheelLead 0.4 s), the first ball of a press waits for a shot that lands while moving, steeper arcs absorb a too-fast wheel. 46: shoot-on-the-move fixed: the shot search runs to the end while driving (it used to restart before finishing) and keeps the last real answer meanwhile (was a blocked placeholder ~25% of the time), look-ahead 0.1 s with acceleration, full lead / feedforward, 30 ms velocity filter, turret P 35, IMU latency lead, ready shots wait for an answer solved at about the current velocity, LB precise also waits for the hood. 45: the intake reverses at a third of the speed (belts, the ball it spits out, the push on balls in front). 44: flywheel losses: squeeze hysteresis (~0.5 J a ball, dip 3.8% -> 5.0%), bearing / belt drag, a 0.4 s velocity loop (was an ideal 0.15 s), the lip and ready checks act on a lagged encoder reading, lip servo 100°/s (was 250), burst spread x2; v1.5 LB precise threshold 3.8% (keeps ~0.84 s for 4). RB fast at the default inertia now lands ~2.4 of 4. 43: v1.5 RB fast feeds a ball every 0.073 s at most (4 in ~0.22 s, was 0.14); LB precise waits for 0.65% (was 0.5%: ~10% quicker). 42: v1.5 LB precise waits for the flywheel to recover (within 0.5%) and the turret before each ball (~0.3 s a ball, was 0.05). 41: v1.5 shooter rework: 20:27 belt, steel disc inertia (g·cm²), gecko feed at 0.6 / 0.85 power, lip refit to the team's data (9° + 0.98 x lip: 0° / ~1,710 ticks/s in front, ~15° / ~1,975 at the wall), window entry needs the centre to cross the plane and the whole ball to clear the 1" rib, bounce-outs from lowered cells. 40: lip retuned to the real robot (11.5° + 1.1 x lip: ~0° in front of the hive, ~16° from the wall); the Rhino tread's 3.5 mm squash drives the ball at 32.5 mm. 39: the undershooter's ball leaves 11° forward of vertical at lip 0 (lip ~0.6° from right in front of the hive, as on the real robot); new default build: servo hood, 330° turret with the deadzone at the front. 38: the pack rests at 13.0 V (was 12.9); optional battery drain (never in ranked). 37: the roller only pulls pollen it touches (then hard), 15% faster vectoring, intake pollen kept out of the wall, flowers feed only all the way in within ~20°. 36: start against your right-hand wall facing the raised cell, waiting pollen fight under the roller, flower pollen leave from where they sat. 35: start in front of the hive, slower vectoring, steadier shots, balls ride up through the launcher, high aim points, flowers take an angled wedge, walls hold pollen. 34: shots take the flattest arc that drops in + 2°; 'auto' aim point. 33: foam contacts: robot parts don't bounce, squeezed pollen squash (no pop-ups), short landing search. 32: intake vectoring ~15% slower (vecV 0.55 -> 0.47). 31: corner rams: popped pollen land on the others and settle where they fit, no bullet sub-stepping on the tiles (it teleported wedged pollen up to 15"), a squeezed pollen pops at most once per squeeze, never pushed through the wall. 30: held pollen go in diagonally through a 2-wide funnel (2 at a time), vectoring +15%, right side faster. 29: intake ~35% faster (row of 4 ~0.55 s); held pollen drawn rolling. 28: a row of 4 in ~0.75 s (faster grab + vectoring), best-placed waiting pollen first. 27: roller holds a touched pollen when braking (no more repelled side pollen); full pauses the intake instead of switching it off; held pollen vectored to the middle at vecV under the roller (was an instant slide); Shift toggles the intake. 26: roller grab ~1 s at full speed (driveK 0.1 -> 0.015). 25: driving in no longer erases the edge penalty (drive-in grip scaled by position). 24: slower intake + vectoring, stronger right bias, pickup point under the roller. 23: absent robots' preloads in the loading zone (always 40 pollen); auto garden slam. 22: intake always takes pollen in (faster pull, driving in helps, grip floor at the ends). 21: pollen out of the field is thrown back in. 20: no nectar on a tip. 19: real flower geometry + push-out feed, v1 wedge. 18: manual field layout + end-of-match scoring (park, cell, flowers, garden), nectar. 17: Tier 3 hive (contact-driven torque, two-way coupling, cell solver). 16: Tier 2 (strafe loss, physical shot scatter, rolling, pinch pop-out, roller bumper). 15: intake 40% slower. 14: intake speed is a hard cap (no ramming pollen in). 13: speed-controlled intake, slow edges, right-biased. 12: intake pull-in time doubled. 11: intake pull down another third. 10: intake pull halved again. 9: aim at the raised cell height, slower intake pull. 8: flower feed line / angled entry, 40A grip, turret move tuning. 7: tier-1 constants (hollow pollen, drag/lift, hive 30°, drive drag). 6: physics revamp (contacts, battery, motors, hive damper, airborne pollen hits robots) 56: Space (keyboard rapid fire) on the move: only the first ball waits for the shoot-on-the-move release check, the rest stream right behind it (4 in 0.22 s; RB still checks every ball). 55: shoot-on-the-move retuned for full drive speed: lead 0.9 (was 1.0), velocity filter 15 ms (30), turret feedforward 0.8 (1.0), gyro lead 0.03 s (0.05), flywheel look-ahead 0.2 s (0.4), release gate 1 sigma rapid fire / 1.5 slow fire (1.5 / 2). 54: v1.5 / 490 RPM / 22 lb / 4,500 g·cm² / consistency 8 / odometry 55% / 360° turret defaults; SOTM turret lead from the exact moving solve (capped 40° in rapid fire); corner shots take the flat arc (lip ~18.5°) and try the window a little off centre. 53: slow fire (LB) fires at half rapid fire's rate (a ball every 0.146 s on v1.5) instead of waiting for the wheel to settle after each ball. 52: new shoot-on-the-move (sotmStep: shot re-solved from the predicted release spot every step, lip follows a wheel-speed observer, geometric turret feedforward, release only when a ghost ball lands with 1.5-2 sigma of scatter, burst overspeed). 51: every robot starts with its flywheel stopped (was already spun up) and the first ball of a press waits until it's within 5% of speed; more than 5% off its target the flywheel loop runs the motors flat out, forward to spin up and reversed to brake, so both take longer with more inertia. 50: undershooter lip opens to 19° (flattest arc 27.6° from vertical, was 25.7°); the aim point slides across the cell so the shot crosses the middle of the window from off to the side (corners), the back corners are the far / near one; on the move the flywheel targets the flattest arc that drops in + 2° (was the steepest in the window), maxLead 55°, yawLead 0.05; a moving ball faster than every arc takes the most demanding one (was the slowest); the burst count works again (v49 had it inside a comment: plain ready shots and the autos' follow-up balls didn't count bursts). 49: RB / Shift+Space fast fire streams again, never gated, moving or not (0.85 transfer power, 4 balls in 0.22 s: the feed gap keeps the part of a step it ran over). 48: moving hood table covers the whole window of arcs that drop in (flatter ones too: a drooping wheel walks the hood flatter, less lead), wheel at the most demanding arc's speed, rapid fire waits for an arc that lands each ball, moving shots need a real answer and the turret locked, shooter velocity includes the turn, maxLead 45°, freshTol 0.25. 47: moving shots solved exactly in the field's frame (sideways lead = asin(sideways speed / exit's horizontal speed), drag on the ball's ground speed), turret aims from where the robot is now, flywheel target-rate feedforward (wheelLead 0.4 s), the first ball of a press waits for a shot that lands while moving, steeper arcs absorb a too-fast wheel. 46: shoot-on-the-move fixed: the shot search runs to the end while driving (it used to restart before finishing) and keeps the last real answer meanwhile (was a blocked placeholder ~25% of the time), look-ahead 0.1 s with acceleration, full lead / feedforward, 30 ms velocity filter, turret P 35, IMU latency lead, ready shots wait for an answer solved at about the current velocity, LB precise also waits for the hood. 45: the intake reverses at a third of the speed (belts, the ball it spits out, the push on balls in front). 44: flywheel losses: squeeze hysteresis (~0.5 J a ball, dip 3.8% -> 5.0%), bearing / belt drag, a 0.4 s velocity loop (was an ideal 0.15 s), the lip and ready checks act on a lagged encoder reading, lip servo 100°/s (was 250), burst spread x2; v1.5 LB precise threshold 3.8% (keeps ~0.84 s for 4). RB fast at the default inertia now lands ~2.4 of 4. 43: v1.5 RB fast feeds a ball every 0.073 s at most (4 in ~0.22 s, was 0.14); LB precise waits for 0.65% (was 0.5%: ~10% quicker). 42: v1.5 LB precise waits for the flywheel to recover (within 0.5%) and the turret before each ball (~0.3 s a ball, was 0.05). 41: v1.5 shooter rework: 20:27 belt, steel disc inertia (g·cm²), gecko feed at 0.6 / 0.85 power, lip refit to the team's data (9° + 0.98 x lip: 0° / ~1,710 ticks/s in front, ~15° / ~1,975 at the wall), window entry needs the centre to cross the plane and the whole ball to clear the 1" rib, bounce-outs from lowered cells. 40: lip retuned to the real robot (11.5° + 1.1 x lip: ~0° in front of the hive, ~16° from the wall); the Rhino tread's 3.5 mm squash drives the ball at 32.5 mm. 39: the undershooter's ball leaves 11° forward of vertical at lip 0 (lip ~0.6° from right in front of the hive, as on the real robot); new default build: servo hood, 330° turret with the deadzone at the front. 38: the pack rests at 13.0 V (was 12.9); optional battery drain (never in ranked). 37: the roller only pulls pollen it touches (then hard), 15% faster vectoring, intake pollen kept out of the wall, flowers feed only all the way in within ~20°. 36: start against your right-hand wall facing the raised cell, waiting pollen fight under the roller, flower pollen leave from where they sat. 35: start in front of the hive, slower vectoring, steadier shots, balls ride up through the launcher, high aim points, flowers take an angled wedge, walls hold pollen. 34: shots take the flattest arc that drops in + 2°; 'auto' aim point. 33: foam contacts: robot parts don't bounce, squeezed pollen squash (no pop-ups), short landing search. 32: intake vectoring ~15% slower (vecV 0.55 -> 0.47). 31: corner rams: popped pollen land on the others and settle where they fit, no bullet sub-stepping on the tiles (it teleported wedged pollen up to 15"), a squeezed pollen pops at most once per squeeze, never pushed through the wall. 30: held pollen go in diagonally through a 2-wide funnel (2 at a time), vectoring +15%, right side faster. 29: intake ~35% faster (row of 4 ~0.55 s); held pollen drawn rolling. 28: a row of 4 in ~0.75 s (faster grab + vectoring), best-placed waiting pollen first. 27: roller holds a touched pollen when braking (no more repelled side pollen); full pauses the intake instead of switching it off; held pollen vectored to the middle at vecV under the roller (was an instant slide); Shift toggles the intake. 26: roller grab ~1 s at full speed (driveK 0.1 -> 0.015). 25: driving in no longer erases the edge penalty (drive-in grip scaled by position). 24: slower intake + vectoring, stronger right bias, pickup point under the roller. 23: absent robots' preloads in the loading zone (always 40 pollen); auto garden slam. 22: intake always takes pollen in (faster pull, driving in helps, grip floor at the ends). 21: pollen out of the field is thrown back in. 20: no nectar on a tip. 19: real flower geometry + push-out feed, v1 wedge. 18: manual field layout + end-of-match scoring (park, cell, flowers, garden), nectar. 17: Tier 3 hive (contact-driven torque, two-way coupling, cell solver). 16: Tier 2 (strafe loss, physical shot scatter, rolling, pinch pop-out, roller bumper). 15: intake 40% slower. 14: intake speed is a hard cap (no ramming pollen in). 13: speed-controlled intake, slow edges, right-biased. 12: intake pull-in time doubled. 11: intake pull down another third. 10: intake pull halved again. 9: aim at the raised cell height, slower intake pull. 8: flower feed line / angled entry, 40A grip, turret move tuning. 7: tier-1 constants (hollow pollen, drag/lift, hive 30°, drive drag). 6: physics revamp (contacts, battery, motors, hive damper, airborne pollen hits robots)
 const RUN_STEPS = Math.round(RANKED.len / DT);
 const run = { mode: null }; // mode: null (free play) | 'ranked' | 'replay' | 'auto' | 'tele' (the TeleOp after an auto)
 
 // --- the robot build a run uses (everything on the Drivetrain and Shooter panels except the aim point)
 const BUILD_SPEC = {
   robot: { model: ['v1', 'v15'], rpm: [400, 560], weightLb: [19, 35] },
-  shooter: { jGcm2: [0, 9000], under: 'b', counterRoller: 'b', crRemove: [0, 1], hoodFixed: 'b', fixedUnder: [0, 17], fixedOver: [6, 44],
+  shooter: { jGcm2: [0, 9000], under: 'b', counterRoller: 'b', crRemove: [0, 1], hoodFixed: 'b', fixedUnder: [0, 19], fixedOver: [6, 44],
     turretDeadOn: 'b', turretDeadSide: ['back', 'front'], turretDead: [-90 * DEG - 1e-9, 90 * DEG + 1e-9] }, // (negative: over 360° of travel, up to 540°)
 };
 function getBuild() {
@@ -6748,13 +6988,13 @@ function syncBuildUI() {
   $('cVel').checked = opts.driveVel; $('cUnder').checked = S.under; $('cCR').checked = S.counterRoller; $('sCR').value = S.crRemove * 100;
   $('cFixed').checked = S.hoodFixed; $('cDead').checked = S.turretDeadOn; $('sDeadSide').value = S.turretDeadSide;
   $('sDead').value = turretTotal();
-  $('cWait').checked = opts.waitReady; $('cLift').checked = opts.autoLift; $('sAim').value = opts.aim;
-  crShow(); fixedShow(); deadShow();
+  $('cWait').checked = opts.waitReady; $('cLift').checked = opts.autoLift; $('sAim').value = opts.aim; $('cSom').checked = opts.moveComp;
+  crShow(); fixedShow(); deadShow(); interpSync();
 }
-// ranked: the build is locked (the aim point, wait-for-ready and auto-stop stay live: they're recorded with the
+// ranked: the build is locked (the aim point, wait-for-ready, auto-stop and shoot-on-the-move stay live: they're recorded with the
 // controls). Replay: everything that would change the run is locked
 const LOCK_BUILD = ['sRobot', 'sRpm', 'sLb', 'cVel', 'sJ', 'sAcc', 'cUnder', 'cFixed', 'sFixed', 'cCR', 'sCR', 'cDead', 'sDeadSide', 'sDead', 'sAI', 'sTeam', 'sLevel', 'bAlliance'];
-const LOCK_PLAY = ['sAim', 'cWait', 'cLift'];
+const LOCK_PLAY = ['sAim', 'cWait', 'cLift', 'cSom'];
 // the consistency slider: yours, or while a ranked run / replay runs, the fixed scatter it uses (accuracy 0.9 = 5 / 10)
 function accUI(mode) {
   const fixed = mode === 'ranked' || mode === 'replay', s = Math.max(0, (1 - opts.accuracy) / 0.1);
@@ -6810,7 +7050,7 @@ function prefsBuild(b) {
 {
   let j = null; try { j = JSON.parse(localStorage.getItem(PREFS_KEY) || 'null'); } catch (e) {}
   if (j && typeof j === 'object') {
-    setBuild(prefsBuild(j.build)); INTERP.set = null; interpUI(); // (as setRobotModel: each model has its own table)
+    setBuild(prefsBuild(j.build)); INTERP.set = null; interpUI(); // (as setRobotModel: each model and shooter type has its own table)
     if ([...aimSel.options].some(o => o.value === j.aim)) opts.aim = j.aim;
     for (const k of ['waitReady', 'autoLift', 'moveComp']) if (typeof j[k] === 'boolean') opts[k] = j[k];
     if (Object.hasOwn(AI_STYLES, j.aiStyle)) opts.aiStyle = j.aiStyle;
@@ -6900,8 +7140,9 @@ function checkReplay(d) { // everything a replay says is untrusted: check its sh
   const build = cleanBuild(d.build);
   if (!build) throw new Error('its robot build is outside the sim\'s limits');
   const ev = decodeEv(d.evc);
-  if (!Number.isInteger(d.seed) || !['blue', 'red'].includes(d.alliance) || !ev || !ev.length || ev.length > RUN_STEPS)
+  if (!Number.isInteger(d.seed) || d.seed !== (d.seed | 0) || !['blue', 'red'].includes(d.alliance) || !ev || !ev.length || ev.length > RUN_STEPS)
     throw new Error('the replay is damaged');
+  // (the seed: 32 bits, as startRanked makes them. The generator only uses those, so a bigger number is another one's run again)
   let t = 0;
   const int = (v, a, b) => Number.isInteger(v) && v >= a && v <= b;
   for (const e of ev) {
@@ -6993,6 +7234,7 @@ async function sha256(t) {
 }
 const rankCmp = (a, b) => b.points - a.points || b.pollen - a.pollen || (a.created_at < b.created_at ? -1 : 1);
 const store = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v === null ? d : v; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
+const mineHashes = () => { const a = store.get('biobuzzMineHash', []); return Array.isArray(a) ? a.filter(h => typeof h === 'string') : []; }; // the codes of runs submitted here
 const verified = {}; // run id -> true / false once a replay has been played to the end in this browser
 const fmtClock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
@@ -7003,10 +7245,13 @@ function showOverlay(id) { releaseKeys(); for (const o of OVERLAYS) $(o).hidden 
 function closeOverlays() { for (const o of OVERLAYS) $(o).hidden = true; if (menuOpen && !run.mode) $('start').style.display = ''; }
 
 // --- ranked run
-function openRanked() {
+function cardBuild() { // the build on the Ranked and Auto cards (also when it changes in the side panel with a card up)
   const b = getBuild();
-  $('kBuild').textContent = buildSummary(b);
-  $('kCat').textContent = CAT_NAME[buildCat(b)];
+  $('kBuild').textContent = buildSummary(b); $('kCat').textContent = CAT_NAME[buildCat(b)];
+  $('aNoteIn').textContent = `Build: ${buildSummary(b)}. Shot consistency: ${opts.consistency} / 10 (your setting), so a miss can cost the tip.`;
+}
+function openRanked() {
+  cardBuild();
   $('kWhere').textContent = Board.online() ? 'the worldwide leaderboard' : 'this browser\'s own leaderboard (this copy isn\'t published on GitHub, so runs stay here)';
   showOverlay('ovRanked');
 }
@@ -7034,14 +7279,15 @@ function endRanked() {
   const me = store.get('biobuzzDriver', {});
   $('rName').value = typeof me.name === 'string' ? me.name : ''; $('rTeam').value = typeof me.team === 'string' ? me.team : '';
   $('rMsg').textContent = Board.online() ? 'Posting needs a free GitHub account. Watching runs doesn\'t.' : 'This copy isn\'t on GitHub yet, so the run saves to this browser\'s leaderboard only.';
-  $('rSubmit').disabled = false; $('rForm').hidden = false; $('rGh').hidden = true;
+  for (const id of ['rSubmit', 'rAgain', 'rDone']) $(id).disabled = false;
+  $('rForm').hidden = false; $('rGh').hidden = true;
   showOverlay('ovResult');
 }
 // leave ranked / replay mode and put the player's own settings back. Doesn't reset the field: callers do (or are)
 function stopRun(msg) {
   if (run.mode === 'replay') { setBuild(run.savedBuild); alliance = run.savedAlliance; }
   if (run.saved) restoreOpts(run.saved);
-  run.mode = null; run.over = false; run.saved = null;
+  run.mode = null; run.over = false; run.saved = null; run.settle = null; settling = false;
   lockBuild(null); $('runbar').hidden = true; $('cd').hidden = true;
   for (const o of OVERLAYS) $(o).hidden = true;
   if (msg) { flash(msg); runNotice(msg); }
@@ -7060,17 +7306,36 @@ function runKeyHint() {
   clearTimeout(runKeyHint.t); runKeyHint.t = setTimeout(() => { if (run.mode) showRunbar(); }, 2500);
 }
 function leaveRun(msg) { stopRun(msg); resetField(); }
+// a driver name as it goes on the board (tools/verify-run.mjs has the same function: change both). Out go control,
+// direction-changing and other invisible characters, except where a language or an emoji needs them (joiners in Persian and
+// Indic names, family and flag emoji, variation selectors); accents past 3 on one letter (6 in scripts that stack more).
+// null: nothing left to see, or over 24 characters
+function cleanName(n) {
+  const keep = '\\u{1F3F4}[\\u{E0030}-\\u{E0039}\\u{E0061}-\\u{E007A}]{1,6}\\u{E007F}' // England, Scotland, Wales flags
+    + '|\\p{Extended_Pictographic}(?:\\p{Emoji_Modifier}|[\\uFE0E\\uFE0F])?(?:\\u200D(?=\\p{Extended_Pictographic}))?|[0-9#*]\\uFE0F(?=\\u20E3)'
+    + '|[' + ['Arabic', 'Syriac', 'Nko', 'Mongolian', 'Devanagari', 'Bengali', 'Gurmukhi', 'Gujarati', 'Oriya', 'Tamil', 'Telugu', 'Kannada', 'Malayalam', 'Sinhala', 'Khmer', 'Myanmar']
+      .map(x => `\\p{Script=${x}}`).join('') + '\\u064B-\\u0655][\\u200C\\u200D](?=[\\p{L}\\p{M}])|\\u0D4D\\u200D'
+    + '|\\p{Script=Han}[\\uFE00-\\uFE02\\u{E0100}-\\u{E01EF}]|\\p{Script=Mongolian}[\\u180B-\\u180D\\u180F]';
+  const s = String(n || '').normalize('NFD').replace(/[\s\u2800]+/g, ' ') // (U+2800: the blank braille cell)
+    .replace(new RegExp(`(${keep})|[\\p{Default_Ignorable_Code_Point}\\p{Cc}\\p{Cf}\\p{Cs}\\p{Co}]`, 'gu'), (m, k) => k || '')
+    .replace(/[\p{Mn}\p{Me}]{4,}/gu, m => [...m].slice(0, /[\p{Script=Myanmar}\p{Script=Tibetan}\p{Script=Khmer}\p{Script=Tai_Tham}]/u.test(m) ? 6 : 3).join(''))
+    .normalize('NFC').replace(/ +/g, ' ').trim();
+  return /[\p{L}\p{N}\p{P}\p{S}]/u.test(s) && [...s].length <= 24 ? s : null;
+}
 async function submitRun(e) {
   e.preventDefault();
-  const name = $('rName').value.trim().replace(/\s+/g, ' '), team = $('rTeam').value.trim();
-  if (!name) { $('rMsg').textContent = 'Enter a driver name.'; return; }
+  const name = cleanName($('rName').value), team = $('rTeam').value.trim();
+  if (!name) { $('rMsg').textContent = 'Enter a driver name (1 to 24 characters people can see).'; return; }
   if (team && !/^\d{1,6}$/.test(team)) { $('rMsg').textContent = 'Team number: digits only (up to 6).'; return; }
   store.set('biobuzzDriver', { name, team });
-  $('rSubmit').disabled = true; $('rMsg').textContent = 'Packing up your run…';
+  // (Run again and Discard wait too: a new run started while this one packs would have been thrown away when it finished)
+  const busy = on => { for (const id of ['rSubmit', 'rAgain', 'rDone']) $(id).disabled = on; }, pack = run.pack, stale = () => run.mode !== 'ranked' || run.pack !== pack;
+  busy(true); $('rMsg').textContent = 'Packing up your run…';
   try {
     const b = run.build, r = run.result, code = await packReplay(run.pack);
     const h = await sha256(code);
-    if (h) { const mine = store.get('biobuzzMineHash', []); mine.push(h); store.set('biobuzzMineHash', mine.slice(-200)); } // to highlight it later
+    if (stale()) return; // (left some other way meanwhile)
+    if (h) store.set('biobuzzMineHash', mineHashes().concat(h).slice(-200)); // to highlight it later
     if (!Board.online()) {
       const id = Board.saveLocal({ name, team: team || null, points: r.points, tips: r.tips, pollen: r.pollen, build: buildCat(b),
         summary: buildSummary(b), sim_version: RANKED.version, browser: browserName(), hash: h, replay: code });
@@ -7083,21 +7348,31 @@ async function submitRun(e) {
     $('rCode').value = code; $('rGhLink').href = link.url;
     $('rGhPaste').textContent = (link.filled ? 'Everything is filled in already.' : 'Paste your replay code into the "Replay code" box (it\'s too long to fill in automatically).')
       + (code.length > 60000 ? ` Warning: this code is ${code.length.toLocaleString()} characters and a GitHub issue holds 65,536 in all, so it may not fit. If GitHub won't take it, a run with steadier sticks makes a shorter code.` : '');
-    $('rCopied').textContent = (await copyText(code)) ? 'Your replay code is copied.' : 'Copy your replay code from the box below.';
+    // (the box is on screen before the copy: the fallback selects the code in it, and a browser can sit on the first way asking)
+    $('rCopied').textContent = 'Copying your replay code…';
     $('rForm').hidden = true; $('rGh').hidden = false; $('rTitle').textContent = 'Post it on GitHub';
-  } catch (err) { $('rMsg').textContent = `Couldn't save the run: ${err.message}.`; $('rSubmit').disabled = false; }
+    const ok = await copyText(code); if (stale()) return;
+    $('rCopied').textContent = ok ? 'Your replay code is copied.' : 'Copy your replay code from the box below.';
+  } catch (err) { if (!stale()) $('rMsg').textContent = `Couldn't save the run: ${err.message}.`; }
+  finally { if (!stale()) busy(false); }
 }
-async function copyText(t) {
+async function copyText(t) { // true only when it's really on the clipboard
   try { await navigator.clipboard.writeText(t); return true; }
-  catch (e) { const el = $('rCode'); el.hidden = false; el.focus(); el.select(); try { return document.execCommand('copy'); } catch (e2) { return false; } }
+  catch (e) { // the old way: select it in the box (execCommand says yes with nothing selected too, so check that it is)
+    const el = $('rCode'); el.focus(); el.select();
+    try { return document.activeElement === el && el.selectionEnd - el.selectionStart === t.length && document.execCommand('copy'); } catch (e2) { return false; }
+  }
 }
 
 // --- replay
+let watchN = 0; // the latest replay asked for: an older one that arrives late, or after the board was closed, isn't played
 async function watchRun(row) {
+  const n = ++watchN, stale = () => n !== watchN || $('ovBoard').hidden;
   $('lbStatus').textContent = 'Loading replay…';
   let d;
   try { d = checkReplay(await unpackReplay(await Board.replay(row.id))); }
-  catch (e) { $('lbStatus').textContent = `Can't play this replay: ${e.message}.`; return; }
+  catch (e) { if (!stale()) $('lbStatus').textContent = `Can't play this replay: ${e.message}.`; return; }
+  if (stale()) return;
   startReplay(d, row);
 }
 function startReplay(d, row) {
@@ -7112,7 +7387,11 @@ function startReplay(d, row) {
   acc = 0; last = performance.now();
   lockBuild('replay'); showRunbar();
 }
-function replayOne() { playStep(); physStep(); if (++run.step >= RUN_STEPS) { endReplay(); return true; } return false; }
+function replayOne() { // (after the last step the settle, a step a call too, so it's watched at the replay's speed)
+  if (settling) { if (!settleStep()) return false; endReplay(); return true; }
+  playStep(); physStep(); if (++run.step >= RUN_STEPS) settleStart();
+  return false;
+}
 function replayFrame(dt) {
   if (run.paused || run.over) return;
   const t0 = performance.now();
@@ -7149,8 +7428,8 @@ function showRunbar() {
   $('runbar').hidden = false; $('rbCtl').hidden = !rp && !au; $('rbProg').hidden = !rp && !au;
   $('rbTag').textContent = rp ? 'REPLAY' : au ? 'AUTO' : te ? 'TELEOP' : 'RANKED';
   $('rbText').textContent = rp ? `${run.row.name}${run.row.team ? ' · ' + run.row.team : ''} · ${run.row.points} pts` : au ? `${AUTOS[run.key].name} · ${run.alliance}${run.full ? ' · 2v2 full match' : run.thenTele ? ' · then TeleOp' : ''}`
-    : te ? `after ${AUTOS[run.key].name} · Esc ends the match` : '2:00 solo · Esc cancels';
-  $('rbExit').textContent = rp ? 'Exit' : au ? 'Stop' : te ? 'End' : 'Cancel';
+    : run.settle ? 'Time! Letting the field settle · Esc skips to the result' : te ? `after ${AUTOS[run.key].name} · Esc ends the match` : '2:00 solo · Esc cancels';
+  $('rbExit').textContent = rp ? 'Exit' : au ? 'Stop' : run.settle ? 'Skip' : te ? 'End' : 'Cancel';
   for (const b of document.querySelectorAll('#rbCtl button')) b.classList.toggle('sel', b.dataset.sp === String(run.speed));
 }
 function runHud() {
@@ -7164,39 +7443,43 @@ function runHud() {
 const runClock = () => fmtClock(Math.max(0, Math.ceil((run.mode === 'auto' ? AUTO.len : run.mode === 'tele' ? TELE.len : RANKED.len) - run.step * DT - 1e-9)));
 
 // --- leaderboard window
-let lbCat = 'all', lbRows = [], lbHi = null;
+let lbCat = 'all', lbRows = null, lbHi = null, lbN = 0; // lbRows: null while loading; lbN: the latest list asked for (late answers to older ones are dropped)
 async function openBoard(hi, cat) {
-  lbHi = hi || null; if (cat) lbCat = cat;
+  watchN++; lbHi = hi || null; if (cat) lbCat = cat; // (a replay asked for before the board was closed stays cancelled)
   for (const b of document.querySelectorAll('#lbTabs button')) b.classList.toggle('sel', b.dataset.c === lbCat);
   showOverlay('ovBoard');
   await loadBoard();
 }
 async function loadBoard() {
-  $('lbStatus').textContent = 'Loading…'; $('lbBody').replaceChildren();
-  try { lbRows = (await Board.list(lbCat)) || []; renderBoard(); }
-  catch (e) { $('lbStatus').textContent = `Couldn't load the leaderboard: ${e.message}.`; }
+  const n = ++lbN;
+  lbRows = null; $('lbStatus').textContent = 'Loading…'; $('lbBody').replaceChildren();
+  try { const rows = (await Board.list(lbCat)) || []; if (n !== lbN) return; lbRows = rows; renderBoard(); }
+  catch (e) { if (n === lbN) $('lbStatus').textContent = `Couldn't load the leaderboard: ${e.message}.`; }
 }
 function renderBoard() {
   let rows = lbRows.filter(r => r && typeof r.name === 'string' && Number.isInteger(r.points));
+  const best = new Set();
   if ($('lbBest').checked) { // the first row per driver is their best: the list comes sorted best first
     const seen = new Set();
-    rows = rows.filter(r => { const k = r.name.trim().toLowerCase() + '|' + (r.team || ''); if (seen.has(k)) return false; seen.add(k); return true; });
-  }
-  rows = rows.slice(0, 100);
-  const mine = new Set(store.get('biobuzzMineHash', []));
+    rows.forEach(r => { const k = r.name.trim().toLowerCase() + '|' + (r.team || ''); if (!seen.has(k)) { seen.add(k); best.add(r); } });
+  } else rows.forEach(r => best.add(r));
+  // the top 100, plus the run being pointed at (just submitted, or just watched) when it isn't one of them: that one has no place number
+  const isHi = r => lbHi !== null && String(r.id) === String(lbHi), place = new Map([...best].slice(0, 100).map((r, i) => [r, i + 1]));
+  rows = rows.filter(r => place.has(r) || isHi(r));
+  const mine = new Set(mineHashes());
   const where = Board.online() ? 'Worldwide · every run here was replayed and checked by the leaderboard robot' : 'This browser only (this copy isn\'t published on GitHub)';
   $('lbStatus').textContent = rows.length ? `${where} · ${CAT_NAME[lbCat]} · sim v${RANKED.version}` : `${where} · no ranked runs in ${CAT_NAME[lbCat]} yet. Be the first.`;
   const td = (text, cls) => { const c = document.createElement('td'); c.textContent = text; if (cls) c.className = cls; return c; };
   const body = $('lbBody'); body.replaceChildren();
-  rows.forEach((r, i) => {
+  rows.forEach(r => {
     const tr = document.createElement('tr');
     if (r.hash && mine.has(r.hash)) tr.classList.add('mine');
-    if (lbHi !== null && String(r.id) === String(lbHi)) tr.classList.add('hi');
+    if (isHi(r)) tr.classList.add('hi');
     const v = verified[r.id] !== undefined ? verified[r.id] : Board.online() ? true : undefined; // on GitHub the robot checked it
     const nm = td(r.name); if (v !== undefined) { const s = document.createElement('span'); s.className = v ? 'okc' : 'badc'; s.textContent = v ? ' ✓' : ' ✗'; s.title = verified[r.id] === undefined ? 'Checked by the leaderboard robot' : v ? 'Replay checked in this browser: score reproduced' : 'Replay checked in this browser: score did not match'; nm.append(s); }
     const bd = td(CAT_NAME[r.build] || '—', 'bld'); bd.title = typeof r.summary === 'string' ? r.summary : '';
     const d = new Date(r.created_at);
-    tr.append(td(i + 1, 'n'), nm, td(r.team || '—'), td(r.points, 'n pts'), td(Number.isInteger(r.tips) ? r.tips : '—', 'n'), td(Number.isInteger(r.pollen) ? r.pollen : '—', 'n'), bd, td(isNaN(d) ? '—' : d.toLocaleDateString()));
+    tr.append(td(place.get(r) || '—', 'n'), nm, td(r.team || '—'), td(r.points, 'n pts'), td(Number.isInteger(r.tips) ? r.tips : '—', 'n'), td(Number.isInteger(r.pollen) ? r.pollen : '—', 'n'), bd, td(isNaN(d) ? '—' : d.toLocaleDateString()));
     const w = document.createElement('td'), btn = document.createElement('button');
     btn.textContent = 'Watch'; btn.onclick = () => watchRun(r); w.append(btn); tr.append(w);
     body.append(tr);
@@ -7205,6 +7488,7 @@ function renderBoard() {
 }
 
 // --- wiring
+for (const ev of ['change', 'input']) document.addEventListener(ev, () => { if (!run.mode && cardOpen()) cardBuild(); }); // (after the control's own handler)
 $('tRanked').onclick = e => { e.currentTarget.blur(); openRanked(); };
 $('tBoard').onclick = e => { e.currentTarget.blur(); openBoard(); };
 $('mRanked').onclick = () => openRanked();
@@ -7238,13 +7522,13 @@ $('rDone').onclick = () => leaveRun();
 $('lbClose').onclick = () => closeOverlays();
 $('lbRanked').onclick = () => openRanked();
 $('lbRefresh').onclick = () => loadBoard();
-$('lbBest').addEventListener('change', renderBoard);
+$('lbBest').addEventListener('change', () => { if (lbRows) renderBoard(); });
 for (const b of document.querySelectorAll('#lbTabs button')) b.onclick = () => { lbCat = b.dataset.c; lbHi = null; for (const o of document.querySelectorAll('#lbTabs button')) o.classList.toggle('sel', o === b); loadBoard(); };
 $('pAgain').onclick = () => startReplay(run.d, run.row);
 $('pBoard').onclick = () => { const id = run.row.id; leaveRun(); openBoard(id); };
 $('pExit').onclick = () => leaveRun();
 const runStopMsg = () => run.mode === 'ranked' ? 'Ranked run cancelled' : run.mode === 'auto' ? 'Auto stopped' : run.mode === 'tele' ? 'Match ended' : null;
-$('rbExit').onclick = e => { e.currentTarget.blur(); if (run.mode === 'tele' && !run.over) endTele(); else leaveRun(runStopMsg()); }; // (TeleOp's End: score the match as it stands)
+$('rbExit').onclick = e => { e.currentTarget.blur(); if (run.settle) settleEnd(); else if (run.mode === 'tele' && !run.over) buzzer(endTele); else leaveRun(runStopMsg()); }; // (TeleOp's End: score the match as it stands)
 $('rbPause').onclick = e => { e.currentTarget.blur(); if ((run.mode === 'replay' || run.mode === 'auto') && !run.over) { run.paused = !run.paused; last = performance.now(); } };
 for (const b of document.querySelectorAll('#rbCtl button[data-sp]')) b.onclick = () => { b.blur(); run.speed = +b.dataset.sp; run.paused = false; showRunbar(); };
 
@@ -7274,6 +7558,7 @@ const AUTO = {
   // wall and the roller can't roll the end pollen along ahead of it; keep it pressed in at slamPress and leave the moment
   // it holds 4 (or slamMax after it hits; a row takes ~0.55 s)
   slamV: 1.3, slamPress: 0.35, slamMax: 2,
+  lateTip: 5,                          // s: an auto on its own waits this long at most for a tip under way at 0:00
   look: 0.1, lookMax: 2.5,             // vision: the shortest look at the hive, and the longest wait for it to settle
   lipIn: 0.1 * IN,                     // where the autos measure their line-ups from: the wedge tip 0.1" past the flower's face
                                        // short of the poke, so the ramp itself never touches the flower
@@ -7504,7 +7789,7 @@ function openAuto() {
   for (const b of document.querySelectorAll('#aStyle button')) b.classList.toggle('sel', b.dataset.s === autoStyle);
   $('aTeamOpts').hidden = autoTeam !== '2v2';
   $('aThenTele').checked = autoTeam === '2v2' || autoThenTele; $('aThenTele').disabled = autoTeam === '2v2'; // a full match always plays on
-  $('aNoteIn').textContent = `Build: ${buildSummary(getBuild())}. Shot consistency: ${opts.consistency} / 10 (your setting), so a miss can cost the tip.`;
+  cardBuild();
   showOverlay('ovAuto');
 }
 function startAuto() {
@@ -7579,6 +7864,8 @@ function autoCmd(vx, vy, heading) {
   return { fx: clamp((f.c * vx + f.s * vy) / vs, -1, 1), fy: clamp((-f.s * vx + f.c * vy) / vs, -1, 1),
     turn: clamp(he * 3 - robot.body.getAngularVelocity() * 0.1, -0.8, 0.8) };
 }
+// the hive's on its way over: past level, or swinging off its stop (a loaded hive creeps off it before it commits)
+const hiveGoing = h => { const rs = h.restSide || Math.sign(h.theta); return Math.sign(h.theta) !== rs || Math.abs(h.theta) < CFG.hive.maxTilt - 1 * DEG && h.omega * rs < -0.02; };
 // follow the corners of the path: head for the next one, move on once within AUTO.pass of it. The speed is set so it can
 // always brake to each corner's speed by the time it gets there (a sharp turn is taken slower: 90° at 0.8 m/s, so it
 // doesn't run wide of the path) and to a stop at the end (easing in over the last few inches), and it slows while it
@@ -7682,7 +7969,7 @@ function autoStep() {
       // just far enough round to put the cell 15° clear of the deadzone (the nearer way), not a full quarter turn
       // (once the flower ramp is up: halfway up its arms swing out past the frame, and turning then can clip a flower)
       if (A.st.dz > 0.05 && (robot.ramp < 0.05 || robot.rampTarget)) { const f = navFrame(), b = Math.atan2(robot.sol.T.y - f.y, robot.sol.T.x - f.x), m = CFG.shooter.turretDead + 15 * DEG;
-        const c1 = wrap(b + Math.PI - m), c2 = wrap(b + Math.PI + m);
+        const c1 = wrap(b - turretCen() + Math.PI - m), c2 = wrap(b - turretCen() + Math.PI + m); // (the deadzone's opposite the middle of the travel: the back, or the front)
         A.hold[2] = Math.abs(wrap(c1 - f.a)) < Math.abs(wrap(c2 - f.a)) ? c1 : c2; }
     }
     // go: once the first ball is away, set off along the next drive's path at goV while the rest follow (the turret
@@ -7730,8 +8017,7 @@ function autoStep() {
     if (s.ramp !== undefined && !late && (!s.rampAfter || Math.hypot(navFrame().x - A.st.p0[0], navFrame().y - A.st.p0[1]) > s.rampAfter * IN)) robot.rampTarget = s.ramp ? 1 : 0;
     // a step with a second route: picked once, the first time one comes up, from whether the hive has tipped yet. A loaded
     // hive creeps off its stop before it commits, so one the camera sees already swinging off toward the other side counts
-    if (s.untipped && !A.route) { const h = hives[alliance], rs = h.restSide || Math.sign(h.theta), going = Math.sign(h.theta) !== rs || Math.abs(h.theta) < CFG.hive.maxTilt - 1 * DEG && h.omega * rs < -0.02;
-      A.route = score.tips[alliance] > A.tips0 || going ? 'tipped' : 'untipped'; }
+    if (s.untipped && !A.route) A.route = score.tips[alliance] > A.tips0 || hiveGoing(hives[alliance]) ? 'tipped' : 'untipped';
     if (autoPath(A, A.st.pts || (s.untipped && A.route === 'untipped' ? s.untipped : s.pts), s.v, s.into) || T > 10) { next(); if (A.si >= A.plan.length) A.parkedAt = t; }
   } else if (s.do === 'collect') {
     // creep in with the intake running; done once full and every pollen is seated (or a moment after arriving, or timeout)
@@ -7769,8 +8055,10 @@ function autoStep() {
       const F = s.fl, ux = -F.nx, uy = -F.ny, f = navFrame(), lat = (s.pt[0] - f.x) * -uy + (s.pt[1] - f.y) * ux;
       robot.cmd = autoCmd(ux * AUTO.press - uy * lat * 4, uy * AUTO.press + ux * lat * 4, s.pt[2]); }
     const settled = !robot.rampBalls.length && simTime - (robot.rampDropT || -9) > 0.3 && robot.held.every((b, i) => b.s >= FEED.seat - i * 2 * CFG.pollen.r - 1e-3);
-    if (A.st.there !== undefined && (robot.held.length >= IC.capacity ? !robot.rampBalls.length : !flowerPollen(fl) && settled) || T > AUTO.flowerTimeout) {
-      A.flower = s.res = { took: A.st.had - flowerPollen(fl) - robot.rampBalls.length, had: A.st.had, linked: A.st.there !== undefined };
+    // (full, or nothing left to come: done, whether or not it ever measured itself as lined up; drift can leave it an inch off by its own reckoning)
+    if ((robot.held.length >= IC.capacity ? !robot.rampBalls.length : !flowerPollen(fl) && settled) || T > AUTO.flowerTimeout) {
+      const took = A.st.had - flowerPollen(fl) - robot.rampBalls.length;
+      A.flower = s.res = { took, had: A.st.had, linked: A.st.there !== undefined || took > 0 || !A.st.had, full: robot.held.length - took >= IC.capacity };
       robot.intakeOn = false; next();
     }
   } else if (s.do === 'scavenge') {
@@ -7787,7 +8075,7 @@ function autoStep() {
     const h = hives[alliance], sw = h.omega * Math.sign(h.theta), mt = CFG.hive.maxTilt;
     // (pollen spilling out of a cell that just went down can't change anything; a shot still on its way can)
     // a loaded hive creeps off its stop before it commits: one already swinging off toward the other side is tipping
-    const rs = h.restSide || Math.sign(h.theta), going = Math.sign(h.theta) !== rs || Math.abs(h.theta) < mt - 1 * DEG && h.omega * rs < -0.02;
+    const rs = h.restSide || Math.sign(h.theta), going = hiveGoing(h);
     const still = (Math.abs(h.theta) > mt - 2 * DEG && sw > -0.02 || going) && !balls.some(b => b.state === 'air' && b.shot && !b.shot.in && simTime - b.shot.t < 3);
     if (T >= AUTO.look && still || T >= AUTO.lookMax) {
       const far = (going ? -rs : rs) === (alliance === 'blue' ? 1 : -1);
@@ -7836,11 +8124,11 @@ function llApproach(cx, cy, bx, by, h0, aim, others = []) {
     for (const back of [0, 1.5, 3]) for (const sh of [0, -2, 2, -4, 4]) { const l = clamp(lc + sh, l0 - 5, l0 + 5), d = 69.2 - F - back; // roller 1.5" off the wall, as the row pickups
       if (along - d - F > -0.5) wallSq.push([ux * d + uy * l, uy * d - ux * l, w]); } // the roller still gets to it
   }
-  // with a shot to take from where it ends up (aim: the cell, blue inches), keep the cell 30° or more off the turret's
-  // back, so it can fire without turning first; failing that, any heading that fits
+  // with a shot to take from where it ends up (aim: the cell, blue inches), keep the cell 10° or more clear of the
+  // turret's deadzone (on its back or its front), so it can fire without turning first; failing that, any heading that fits
   if (aim) { const dz = (CFG.shooter.turretDeadOn ? CFG.shooter.turretDead / DEG : 0) + 10;
     const ok = h => { const ax = bx - Math.cos(h * DEG) * reach, ay = by - Math.sin(h * DEG) * reach;
-      return Math.abs(wrap(Math.atan2(aim[1] - ay, aim[0] - ax) - (h + 180) * DEG)) / DEG > dz; };
+      return Math.abs(wrap(Math.atan2(aim[1] - ay, aim[0] - ax) - (h + 180) * DEG - turretCen())) / DEG > dz; };
     const pref = [...hs, direct + 25, direct - 25, direct + 40, direct - 40].filter(ok);
     hs.splice(0, hs.length, ...pref, ...hs); }
   const sweep = (ax, ay, h) => { const dh = wrap((h - h0) * DEG) / DEG;
@@ -8006,12 +8294,19 @@ function inZone(bt, z) {
   return true;
 }
 function autoOne() {
+  if (run.step >= AUTO_STEPS) { // 0:00 has gone, and an auto on its own is waiting for its hive to finish a tip it had started
+    physStep(); if (hiveGoing(hives[alliance]) && ++run.late < AUTO.lateTip / DT) return false;
+    endAuto(); return true; }
   for (const o of run.autoOthers || []) { // 2v2: the other robots' autos (run.auto is whichever robot's plan is stepping)
     if (o.A) { run.auto = o.A; withBot(o.bt, autoStep); } else withBot(o.bt, () => partnerStep(o.P));
   }
   if (run.autoMain) run.auto = run.autoMain;
   autoStep(); physStep(); autoWatch();
-  if (++run.step >= AUTO_STEPS) { endAuto(); return true; }
+  if (++run.step >= AUTO_STEPS) { const p = player;
+    if (!run.thenTele && hiveGoing(hives[alliance])) { // (LEAVE and PARK go by where it was at 0:00; the robot stops)
+      run.late = 0; run.auto.at0 = { wall: run.auto.wallNow, park: inZone(p, LOADING_IN[alliance]) };
+      Object.assign(p, { cmd: { fx: 0, fy: 0, turn: 0 }, cmdTarget: { fx: 0, fy: 0, turn: 0 }, shooting: false, burstN: 0, intakeOn: false, padIntake: false, outtake: false, rampTarget: p.ramp }); return false; }
+    endAuto(); return true; }
   return false;
 }
 function autoFrame(dt) {
@@ -8031,7 +8326,8 @@ function endAuto() {
   player.cmd = { fx: 0, fy: 0, turn: 0 }; player.cmdTarget = { fx: 0, fy: 0, turn: 0 }; player.shooting = false; player.volley = null; player.intakeOn = false;
   const cur = A.plan[A.si];
   if (cur && cur.do === 'shoot' && A.st && A.st.n !== undefined) A.volleys.push({ n: A.st.n, left: player.held.length, at: run.step * DT, in0: A.st.in0, cell: A.st.cell, label: cur.label || 'pollen', cut: true });
-  const tips = score.tips[alliance] - A.tips0, leave = !A.wallNow, park = inZone(player, LOADING_IN[alliance]);
+  const tips = score.tips[alliance] - A.tips0, leave = !(A.at0 ? A.at0.wall : A.wallNow), park = A.at0 ? A.at0.park : inZone(player, LOADING_IN[alliance]);
+  while (A.tipAt.length < tips) A.tipAt.push(AUTO.len); // (one under way at 0:00)
   score[alliance] += (leave ? AUTO.leave : 0) + (park ? AUTO.park : 0); // the tip already scored when it happened
   score.lp[alliance] += (leave ? AUTO.leave : 0) + (park ? AUTO.park : 0);
   // 2v2: every other robot's LEAVE and PARK too, and what the other alliance's mirrored routine made
@@ -8047,9 +8343,9 @@ function endAuto() {
   // each volley's pollen in: what went in between it starting and the next one starting (or the end of the auto)
   const made = A.volleys.map((v, i) => ({ n: v.n, in: (A.volleys[i + 1] ? A.volleys[i + 1].in0 : inNow) - v.in0, at: v.at }));
   const fin = v => `${(v / IN).toFixed(1)}"`, clean = !A.hits.base && !A.hits.wall && !A.hits.flower;
-  const rows = [
-    [tips ? `+${tips * AUTO.tip}` : '0', tips ? `Hive tipped${tips > 1 ? ` ×${tips}` : ''}` : 'No tip', tips ? `at ${A.tipAt.map(x => x.toFixed(1) + ' s').join(' and ')}` : 'not enough pollen got in'],
-  ];
+  const tipRow = (n, at) => [n ? `+${n * AUTO.tip}` : '0', n ? `Hive tipped${n > 1 ? ` ×${n}` : ''}` : 'No tip', n ? `at ${at.map(x => x.toFixed(1) + ' s').join(' and ')}` : 'not enough pollen got in'];
+  const oppRow = n => ['', `${opp.all === 'blue' ? 'Blue' : 'Red'} auto: ${opp.pts + (n - opp.tips) * AUTO.tip}`, `the same routine mirrored: ${n} tip${n === 1 ? '' : 's'}`];
+  const rows = [tipRow(tips, A.tipAt)];
   // what each volley did, with the pickups in between
   const plan = A.plan.filter(s => s.do === 'shoot' || s.do === 'collect' || s.do === 'flower' || s.do === 'vision' || s.do === 'scavenge');
   let vi = 0;
@@ -8057,7 +8353,7 @@ function endAuto() {
     if (s.do === 'vision') { const v = s.res; rows.push(['', 'Vision', !v ? 'never got there' : `at ${v.at.toFixed(1)} s it saw the ${v.far ? 'far' : 'audience'} cell up, so it shot from that cell's spot`]); continue; }
     if (s.do === 'scavenge') { const c = s.res; rows.push([c && c.got >= CFG.intake.capacity ? '✓' : '✗', 'Scavenge', !c ? 'never got there' : `Limelight saw ${c.seen} loose pollen it could reach and took ${c.got}${c.why === 'time' ? ', then ran out of time' : ''}`]); continue; }
     if (s.do === 'collect') { const c = s.res; rows.push([c && c.got >= CFG.intake.capacity ? '✓' : '✗', 'Pickup', c ? `took ${c.got} of 4 pollen off the tiles` : 'never got there']); continue; }
-    if (s.do === 'flower') { const fl = s.res; rows.push([fl && fl.took >= CFG.intake.capacity ? '✓' : '✗', 'Flower', !fl ? 'never got there' : !fl.linked ? 'couldn\'t line the lip up with the chute' : `took ${fl.took} of ${fl.had} pollen`]); continue; }
+    if (s.do === 'flower') { const fl = s.res; rows.push([fl && fl.took >= CFG.intake.capacity ? '✓' : '✗', 'Flower', !fl ? 'never got there' : fl.full ? 'already full, so it took none' : !fl.linked ? 'couldn\'t line the lip up with the chute' : `took ${fl.took} of ${fl.had} pollen`]); continue; }
     const v = made[vi++];
     rows.push(v ? [v.in >= v.n && v.n ? '✓' : '✗', `Volley ${vi}`, `${v.in} of ${v.n} ${A.volleys[vi - 1].label} into the ${A.volleys[vi - 1].cell.toLowerCase()} cell, ${A.volleys[vi - 1].cut ? 'still firing at the end of the auto' : `done by ${(v.at - AUTO.settle).toFixed(1)} s`}`]
       : ['✗', `Volley ${vi}`, 'never fired']);
@@ -8070,19 +8366,24 @@ function endAuto() {
       : [A.hits.base && 'touched the hive base', A.hits.wall && 'touched a wall after leaving it', A.hits.flower && 'touched a flower'].filter(Boolean).join(', ')],
   );
   if (mate) rows.push([mate.p ? `+${mate.p}` : '0', 'Partner', mate.lv ? 'drove off the wall in its corner: LEAVE' : 'still touching the wall']);
-  if (run.full) rows.push(['', `${opp.all === 'blue' ? 'Blue' : 'Red'} auto: ${opp.pts}`, `the same routine mirrored: ${opp.tips} tip${opp.tips === 1 ? '' : 's'}`]);
+  if (run.full) rows.push(oppRow(opp.tips));
   run.autoRes = { pts, rows, name: AUTOS[run.key].name, score0: score[alliance], oppScore0: score[opp.all] };
+  // TeleOp next: a tip under way at 0:00 finishes (and scores) once that starts, but it's the auto's: the match card puts it here
+  if (run.thenTele) { const n = { ...score.tips }; run.autoRes.late = { us: hiveGoing(hives[alliance]) && (() => score.tips[alliance] > n[alliance] && tipRow(tips + 1, [...A.tipAt, AUTO.len])),
+    them: run.full && hiveGoing(hives[opp.all]) && (() => score.tips[opp.all] > n[opp.all] && oppRow(opp.tips + 1)) }; }
   if (run.thenTele) { startTele(); flash(`Auto: ${pts} points. TeleOp in 3…`); return; }
   matchCard('auto');
 }
 // the result card after the auto (with a button into TeleOp), or at the end of the match (auto + TeleOp)
 function matchCard(kind) {
-  const R = run.autoRes, end = kind === 'match';
+  let R = run.autoRes; const end = kind === 'match', L = end && R.late, us = L && L.us && L.us(), them = L && L.them && L.them(); // (a tip that was under way when the auto ended)
   const rows = R.rows.map(r => r.slice());
+  if (us) { rows[0] = us; R = { ...R, pts: R.pts + AUTO.tip, score0: R.score0 + AUTO.tip }; }
+  if (them) rows[rows.length - 1] = them;
   if (end) {
     const E = score.end && score.end[alliance];
     // (TeleOp leaves out the end tally finishMatch() has already added to the score: it gets its own rows below)
-    const tele = score[alliance] - R.score0 - (E ? E.total : 0), tt = score.tips[alliance] - (run.tips0 || 0);
+    const tele = score[alliance] - R.score0 - (E ? E.total : 0), tt = score.tips[alliance] - (run.tips0 || 0) - (us ? 1 : 0);
     rows.unshift(['', `Auto: ${R.pts}`, R.name]);
     rows.push(['', `TeleOp: ${tele}`, `${tt} tip${tt === 1 ? '' : 's'} · ${score.pollen[alliance]} pollen scored this match (shot into your raised cell)`]);
     if (E) {
@@ -8184,7 +8485,7 @@ window.V3 = (() => {
     'https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js'];
   const CAMS = { driver: 'Driver station', chase: 'Chase', pov: 'Turret camera', orbit: 'Orbit (drag / scroll)', top: 'Overhead' };
   const st = { on: false, ready: false, loading: false, cam: 'driver', upAngle: Math.PI, snap: true, want: false };
-  try { const s = JSON.parse(localStorage.getItem('biobuzz3d') || '{}'); if (CAMS[s.cam]) st.cam = s.cam; st.want = !!s.on; } catch (e) {}
+  try { const s = JSON.parse(localStorage.getItem('biobuzz3d') || '{}'); if (Object.hasOwn(CAMS, s.cam)) st.cam = s.cam; st.want = !!s.on; } catch (e) {}
   const save = () => { try { localStorage.setItem('biobuzz3d', JSON.stringify({ on: st.on, cam: st.cam })); } catch (e) {} };
   const bar = document.getElementById('viewbar'), sel = document.getElementById('sCam');
   let cv3 = document.getElementById('field3d'); // replaced by a fresh canvas when the graphics level changes
@@ -8204,7 +8505,7 @@ window.V3 = (() => {
       aa: true, pr: d => Math.min(d * 1.5, 2.25), shadow: 4096, tex: 2, field: 1.5, ball: [40, 28], env: true, detail: true, power: 'high-performance' },
   };
   let gfx = 'medium';
-  try { const v = localStorage.getItem('biobuzzGfx'); if (GFX[v]) gfx = v; } catch (e) {}
+  try { const v = localStorage.getItem('biobuzzGfx'); if (Object.hasOwn(GFX, v)) gfx = v; } catch (e) {}
   const gq = () => GFX[gfx];
   let T, renderer, scene, camera, controls, M, ballGeo, preview, previewPos, lastT = 0, sizeW = 0, sizeH = 0, chaseYaw = 0;
   const balls3 = new Map(), bots3 = new Map(), hive3 = {}, flower3 = [];
@@ -8510,7 +8811,7 @@ window.V3 = (() => {
     // at each end are small mecanum wheels whose 45° rollers are mirrored side to side, so a pollen caught near either
     // edge gets vectored in toward the middle as it's pulled in. Belted to a motor up on the left plate
     const Rl = FEED.roller, rX = Rl.x / IN, rZ = Rl.z / IN, rR = Rl.r / IN, iW = CFG.intake.width / IN, nW = 7, gapW = iW / nW, wW = gapW * 0.9;
-    m.rollMat = new T.MeshStandardMaterial({ color: 0x3a3d44, map: M.treadTex, roughness: 0.75 }); // black compliant wheels m.own.push(m.rollMat);
+    m.rollMat = new T.MeshStandardMaterial({ color: 0x3a3d44, map: M.treadTex, roughness: 0.75 }); m.own.push(m.rollMat); // black compliant wheels
     m.roller = new T.Group(); m.roller.position.set(I(rX), 0, I(rZ)); g.add(m.roller);
     const cwGeo = new T.CylinderGeometry(I(rR), I(rR), I(wW), 24), mrGeo = new T.CylinderGeometry(I(0.2), I(0.2), I(wW * 0.95), 10);
     m.mecRollMat = M.S(0xe0c050, { roughness: 0.6 }); m.own.push(m.mecRollMat);
@@ -8783,8 +9084,9 @@ window.V3 = (() => {
     if (S.turretDeadOn && S.turretDead > 0) {
       const dc = turretCen() + Math.PI; m.wedgeMat = new T.MeshBasicMaterial({ color: 0xf0503c, transparent: true, opacity: 0.25, depthWrite: false, side: T.DoubleSide }); m.own.push(m.wedgeMat);
       mesh(new T.CircleGeometry(I(5.6), 24, dc - S.turretDead, 2 * S.turretDead), m.wedgeMat, I(V15.AXIS[0]), I(V15.AXIS[1]), I(8.15), g, false);
-      chain3D(m, WIRE.v15, V15.AXIS[0], V15.AXIS[1], g);
     }
+    // the cable chain round the turret bearing (with or without a deadzone), or the slip ring: as drawTurretWiring
+    if (S.turretDeadOn) chain3D(m, WIRE.v15, V15.AXIS[0], V15.AXIS[1], g); else slipRing3D(m, WIRE.v15, V15.AXIS[0], V15.AXIS[1], g);
     // alliance number plates (robot signs) on the outer side plates
     const txt = plateTxt(bt), tex = canvasTex(424, 200, (c, w, h) => {
       c.fillStyle = bt.alliance === 'blue' ? '#2f6fd6' : '#d8392f'; c.fillRect(0, 0, w, h);
@@ -8831,13 +9133,20 @@ window.V3 = (() => {
     const n = Math.ceil(chainPath(turretCen(), P).L / pitch) + 1;
     const links = new T.InstancedMesh(new T.BoxGeometry(I(pitch * 0.9), I(w), I(h)), linkMat, n);
     const slots = new T.InstancedMesh(new T.BoxGeometry(I(pitch), I(w * 0.4), I(0.04)), slotMat, n);
-    for (const im of [links, slots]) { im.castShadow = true; im.frustumCulled = false; g.add(im); m.own.push(im.geometry); }
+    for (const im of [links, slots]) { im.castShadow = true; im.frustumCulled = false; g.add(im); m.own.push(im); } // (the mesh itself holds the links' positions on the GPU)
     // chassis clamp in the middle of the deadzone, on the outer run's end
     const A = turretCen() + Math.PI, ca = Math.cos(A), sa = Math.sin(A);
     bx(0.8, 0.9, h + 0.25, M.al, ax + P.ro * ca, ay + P.ro * sa, zb + 0.08 + (h + 0.25) / 2, g).rotation.z = A;
     // turret-side bracket, on the back of the turret (its group turns with it)
     if (m.turret) bx(0.85, 0.9, h + 0.25, M.al, -(P.ri - 0.2), 0, zb - P.tz + 0.08 + (h + 0.25) / 2, m.turret);
     m.chain = { links, slots, n, P, ax, ay, z: zb + 0.08 + h / 2, t: NaN };
+  }
+  // no deadzone chain: three brass rings on a dark track, and the brush post on the chassis behind them
+  function slipRing3D(m, P, ax, ay, g) {
+    const r0 = P.rs + 0.3, r1 = P.rs + 1, z = P.base, trackMat = M.S(0x14161a, { roughness: 0.8, side: T.DoubleSide }); m.own.push(trackMat);
+    mesh(new T.RingGeometry(I(r0 - 0.2), I(r1 + 0.2), 72), trackMat, I(ax), I(ay), I(z + 0.04), g, false);
+    for (const r of [r0 + 0.1, (r0 + r1) / 2, r1 - 0.1]) mesh(new T.TorusGeometry(I(r), I(0.08), 8, 72), M.brass, I(ax), I(ay), I(z + 0.12), g);
+    mesh(new T.BoxGeometry(I(1.4), I(0.9), I(0.5)), M.al, I(ax - r1 + 0.2), I(ay), I(z + 0.35), g);
   }
   function chainUpdate(bt, m) {
     const W = m.chain; if (W.t === bt.turret) return; W.t = bt.turret;
@@ -8885,10 +9194,7 @@ window.V3 = (() => {
     const sol = robot.sol, f = shotFrame();
     preview.visible = false;
     if (!sol || !opts.preview || !sol.v) return;
-    const S = CFG.shooter, v = robot.body.getLinearVelocity(), yaw = f.a + robot.turret, vExit = exitFor(robot.w);
-    const b = { kind: 'pollen', r: CFG.pollen.r, m: CFG.pollen.m, k: pollenK(), x: f.x, y: f.y, z: S.exitHeight, age: 0, state: 'air',
-      vx: vExit * Math.cos(robot.hood) * Math.cos(yaw) + v.x, vy: vExit * Math.cos(robot.hood) * Math.sin(yaw) + v.y, vz: vExit * Math.sin(robot.hood) };
-    launchSpin(b, Math.cos(yaw), Math.sin(yaw), vExit);
+    const b = ghostBall(f);
     let n = 0; const push = () => { previewPos[3 * n] = b.x; previewPos[3 * n + 1] = b.y; previewPos[3 * n + 2] = b.z; n++; };
     push();
     for (let i = 0; i < 4 / DT && n < 999; i++) { const r = airBallStep(b, DT, true); if (i % 4 === 3 || r) push(); if (r) break; }
@@ -8960,6 +9266,12 @@ window.V3 = (() => {
     T = q.lambert ? lambertT(window.THREE) : window.THREE;
     renderer = new T.WebGLRenderer({ canvas: cv3, antialias: q.aa, powerPreference: q.power || 'default' });
     renderer.setPixelRatio(q.pr(devicePixelRatio || 1));
+    // the browser can take the context away (the GPU reset, or too many 3D pages open) and give it back later: three.js then
+    // uploads everything again, except the venue, which was drawn on the GPU and has to be drawn again. (Listeners added
+    // after three.js's own, so it's ready by then; a canvas that rebuild() threw away doesn't count)
+    const c3 = cv3;
+    c3.addEventListener('webglcontextlost', () => { if (c3 === cv3) { st.lost = true; syncUI(); } });
+    c3.addEventListener('webglcontextrestored', () => { if (c3 !== cv3) return; st.lost = false; syncUI(); if (q.env) scene.environment = venueEnv(); });
     renderer.shadowMap.enabled = !!q.shadow; renderer.shadowMap.type = T.PCFSoftShadowMap;
     if (q.env) { renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05; }
     mats();
@@ -8986,7 +9298,8 @@ window.V3 = (() => {
   function render() {
     if (!st.ready) return;
     const now = performance.now(), dt = Math.min(0.05, (now - (lastT || now)) / 1000); lastT = now;
-    const w = cv3.clientWidth, h = cv3.clientHeight;
+    const w = cv3.clientWidth, h = cv3.clientHeight, pr = gq().pr(devicePixelRatio || 1);
+    if (pr !== renderer.getPixelRatio()) renderer.setPixelRatio(pr); // (the page zoomed, or moved to another screen)
     if (w && h && (w !== sizeW || h !== sizeH)) { sizeW = w; sizeH = h; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
     for (const all of ['blue', 'red']) {
       const h3 = hive3[all], hv = hives[all]; h3.g.rotation.x = hv.theta;
@@ -9005,6 +9318,7 @@ window.V3 = (() => {
   function syncUI() {
     for (const b of bar.querySelectorAll('button[data-v]')) b.classList.toggle('sel', (b.dataset.v === '3d') === (st.on || st.loading && st.loadWant));
     sel.hidden = !st.on; sel.value = st.cam;
+    document.getElementById('lost3d').hidden = !(st.on && st.lost);
   }
   function set(on) {
     if (st.loading) st.loadWant = !!on;
@@ -9027,7 +9341,7 @@ window.V3 = (() => {
     if (scene.environment) scene.environment.dispose();
     controls.dispose(); renderer.dispose(); renderer.forceContextLoss();
     const nc = cv3.cloneNode(false); cv3.replaceWith(nc); cv3 = nc;
-    sizeW = sizeH = 0; lastT = 0; st.snap = true; init();
+    sizeW = sizeH = 0; lastT = 0; st.snap = true; st.lost = false; init(); syncUI();
   }
   function syncGfx() {
     for (const b of document.querySelectorAll('#mGfx button')) b.classList.toggle('sel', b.dataset.gfx === gfx);
@@ -9037,7 +9351,8 @@ window.V3 = (() => {
     if (!GFX[v]) return;
     if (v !== gfx) {
       gfx = v; try { localStorage.setItem('biobuzzGfx', v); } catch (e) {}
-      if (st.ready) { try { rebuild(); } catch (e) { console.error(e); showErr('3D view: ' + (e && e.message)); } }
+      if (st.ready) { try { rebuild(); } catch (e) { // (no new WebGL context: the old scene is gone, so back to 2D. The 3D button tries again)
+        console.error(e); showErr('3D view: ' + (e && e.message)); st.ready = st.on = false; cv3.style.display = 'none'; syncUI(); } }
       if (!menuOpen) flash(`Graphics: ${GFX[v].name}${st.on || st.ready ? '' : ' (for the 3D view)'}`);
     }
     syncGfx();
