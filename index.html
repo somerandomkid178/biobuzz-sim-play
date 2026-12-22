@@ -1479,7 +1479,7 @@
     <label class="chk"><input type="checkbox" id="cWait"> Only launch when ready (wheel at speed, turret out of deadzone)</label>
     <div class="grid">
       <span>Target</span><b id="hTarget">—</b>
-      <span>Distance</span><b id="hDist">—</b>
+      <span title="Middle of your robot to the middle of the hive window the turret tracks, along the floor">Distance to hive</span><b id="hDist">—</b>
       <span>Hood / exit</span><b id="hSol">—</b>
       <span>Flywheel</span><b id="hRpm">—</b>
       <span>Move comp.</span><b id="hComp">—</b>
@@ -3710,6 +3710,14 @@ function aimSide() {
   const y = robotFrame().y;
   if (!robot.nearSide || Math.abs(y) > 3 * IN) robot.nearSide = Math.sign(y) || targetSide();
   return robot.tSide = robot.nearSide;
+}
+// (v64) the distance on the HUD: middle of the robot (where it thinks it is) to the middle of that cell's window with the cell
+// raised, along the floor. It used to be the solver's own distance (sol.dist): turret axis, 2" behind the middle on v1.5, to
+// whichever aim point auto-aim had picked, which are up to 10" apart in depth. So the same spot either side of the hive read up
+// to ~7" different. The shot itself still uses the solver's
+function hiveDist() {
+  const h = hives[alliance], f = navFrame(), sd = shownSide(), hr = { x0: h.x0, x1: h.x1, theta: sd * CFG.hive.maxTilt };
+  const [x, y] = hiveWorld(hr, 0, sd * CELL.t1, AIMS.window.n * IN); return Math.hypot(x - f.x, y - f.y);
 }
 const shownSide = () => player && player.tSide || targetSide(); // the cell lit up on the field / named on the HUD: the one your turret tracks
 
@@ -6499,7 +6507,7 @@ function hud() {
   $('hRamp').innerHTML = robot.ramp >= 1 ? (robot.flowerLink ? '<span class="pill on">ON FLOWER</span>' : robot.flowerHint ? `<span class="pill warn">${robot.flowerHint}</span>` : '<span class="pill warn">DEPLOYED</span>') : robot.rampBlocked ? '<span class="pill warn">BLOCKED: BACK UP</span>' : robot.ramp > 0 ? '<span class="pill warn">MOVING</span>' : '<span class="pill off">STOWED</span>';
   const ts = shownSide(), tc = hives[alliance].cells.find(c => c.side === ts);
   $('hTarget').textContent = `${alliance} hive · ${tc.name} cell (${ts === targetSide() ? 'raised' : 'lowered'})`;
-  $('hDist').textContent = sol ? `${(sol.dist / IN).toFixed(0)}" (${sol.dist.toFixed(2)} m)` : '—';
+  const hd = hiveDist(); $('hDist').textContent = `${(hd / IN).toFixed(0)}" (${hd.toFixed(2)} m)`;
   $('hSol').innerHTML = sol && sol.v ? `${hoodShown(sol.alpha).toFixed(0)}° ${CFG.shooter.under ? 'lip' : 'hood'} (${(sol.alpha / DEG).toFixed(0)}° launch) · ${sol.v.toFixed(1)} m/s${sol.blocked ? ` <span class="pill warn">${sol.bounced ? 'BOUNCES OUT' : 'BLOCKED'}</span>` : sol.bounces ? ' <span class="pill warn">BOUNCES OUT</span>' : sol.score < 4 ? ' <span class="pill warn">TIGHT</span>' : ''}${robot.turretHold ? ' <span class="pill warn">TURRET DEADZONE</span>' : ''}${robot.early ? ' <span class="pill warn">FIRING EARLY</span>' : ''}` : '<span class="pill warn">OUT OF RANGE</span>';
   if (robot.ipMode && robot.ipSet) $('hSol').innerHTML = `${hoodShown(robot.ipSet.alpha).toFixed(1)}° ${CFG.shooter.under ? 'lip' : 'hood'} <span class="pill ${robot.ipMode === 'tune' ? 'warn">TUNING' : 'on">YOUR TABLE'}</span>${robot.turretHold ? ' <span class="pill warn">TURRET DEADZONE</span>' : ''}`;
   interpHud();
